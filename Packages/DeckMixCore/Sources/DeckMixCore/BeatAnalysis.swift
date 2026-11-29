@@ -1,12 +1,12 @@
 import Foundation
 
-/// Offline tempo and first-downbeat detection from mono samples.
+/// Offline tempo and beat-grid detection from mono samples.
 ///
 /// The detector low-passes the signal, builds an energy onset envelope, and
-/// picks the autocorrelation lag inside the BPM range. It is meant for a kick
-/// pulse. Tracks with no drums, a long silent intro, or a strong half-time
-/// feel can come back nil or on the wrong octave — the deck then takes a tap
-/// tempo and a grid nudge.
+/// picks the autocorrelation lag inside the BPM range. The grid anchor is the
+/// phase of that period that lines up with the onsets, so the first beat is
+/// set on load. It is meant for a kick pulse. Tracks with no drums, a long
+/// silent intro, or a strong half-time feel can come back nil or on the wrong octave.
 public enum BeatAnalysis {
     public struct Detection: Equatable {
         public let bpm: Double
@@ -90,7 +90,8 @@ public enum BeatAnalysis {
         guard normalized >= 0.12, contrast >= 0.35 else { return nil }
         let confidence = Double(min(1, max(0, contrast)))
 
-        let downbeatHop = firstDownbeatHop(onset)
+        let period = max(1, Int(refinedLag.rounded()))
+        let downbeatHop = downbeatHop(onset, period: period)
         let downbeat = min(input.count - 1, max(0, downbeatHop * hop))
         return Detection(bpm: bpm, firstDownbeatFrame: downbeat, confidence: min(1, max(0, confidence)))
     }
@@ -195,10 +196,69 @@ public enum BeatAnalysis {
         return Float(exp(-0.5 * distance * distance))
     }
 
-    /// The first strong onset is beat zero. A later comb phase drifts once the
-    /// tempo estimate is even a fraction of a BPM off, and that drift would
-    /// slide the whole grid by a beat.
-    private static func firstDownbeatHop(_ onset: [Float]) -> Int {
+    /// Hop of beat zero for a comb at `period`.
+    ///
+    /// The phase is whichever offset lines up with the onsets across the whole
+    /// clip, so one early click does not become the grid. Beat zero is then the
+    /// first strong onset on that phase.
+    private static func downbeatHop(_ onset: [Float], period: Int) -> Int {
+        guard period > 1, onset.count > period * 2 else {
+            return firstStrongOnset(onset)
+        }
+        var bestPhase = 0
+        var bestScore: Float = -1
+        for phase in 0..<period {
+            var sum: Float = 0
+            var count = 0
+            var index = phase
+            while index < onset.count {
+                sum += onset[index]
+                count += 1
+                index += period
+            }
+            let score = count > 0 ? sum / Float(count) : 0
+            if score > bestScore {
+                bestScore = score
+                bestPhase = phase
+            }
+        }
+
+        let tolerance = max(2, period / 12)
+        var earliest: Int?
+        for index in onset.indices where onset[index] >= 0.35 {
+            var delta = index - bestPhase
+            delta %= period
+            if delta > period / 2 { delta -= period }
+            if delta < -period / 2 { delta += period }
+            if abs(delta) <= tolerance, earliest == nil || index < earliest! {
+                earliest = index
+            }
+        }
+        let anchor = earliest ?? bestPhase
+        let radius = min(4, max(1, period / 8))
+        let start = max(0, anchor - radius)
+        let end = min(onset.count - 1, anchor + radius)
+        var peak = anchor
+        for index in start...end where onset[index] > onset[peak] {
+            peak = index
+        }
+        // The comb can lock onto a later kick of the same grid. Step back
+        // while the previous beat still has an onset, so beat zero is the first one.
+        while peak - period >= 0 {
+            let previous = peak - period
+            let lookStart = max(0, previous - tolerance)
+            let lookEnd = min(onset.count - 1, previous + tolerance)
+            var local = lookStart
+            for index in lookStart...lookEnd where onset[index] > onset[local] {
+                local = index
+            }
+            if onset[local] < 0.35 { break }
+            peak = local
+        }
+        return peak
+    }
+
+    private static func firstStrongOnset(_ onset: [Float]) -> Int {
         let threshold: Float = 0.5
         guard let crossing = onset.firstIndex(where: { $0 >= threshold }) else {
             return onset.indices.max(by: { onset[$0] < onset[$1] }) ?? 0

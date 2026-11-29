@@ -2,6 +2,22 @@ import XCTest
 @testable import DeckMixCore
 
 final class BeatGridTests: XCTestCase {
+    func testPhaseIsZeroOnTheDownbeat() {
+        let grid = BeatGrid(bpm: 120, firstDownbeatFrame: 1_000, sampleRate: 1_000)
+        XCTAssertEqual(grid.framesPerBeat, 500)
+        XCTAssertEqual(grid.phase(at: 1_000), 0, accuracy: 1e-9)
+        XCTAssertEqual(grid.phase(at: 1_250), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(grid.phase(at: 900), 0.8, accuracy: 1e-9)
+    }
+
+    func testBeatFlashPeaksOnTheBeat() {
+        XCTAssertEqual(BeatFlash.intensity(phase: 0), 1, accuracy: 1e-9)
+        XCTAssertEqual(BeatFlash.intensity(phase: 1), 1, accuracy: 1e-9)
+        XCTAssertGreaterThan(BeatFlash.intensity(phase: 0.02), 0.7)
+        XCTAssertLessThan(BeatFlash.intensity(phase: 0.5), 0.05)
+        XCTAssertEqual(BeatFlash.intensity(phase: .nan), 0, accuracy: 1e-9)
+    }
+
     func testFramesPerBeatRoundsToAnInteger() {
         let grid = BeatGrid(bpm: 128, firstDownbeatFrame: 0, sampleRate: 44_100)
         // 60/128 * 44100 = 20671.875

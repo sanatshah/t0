@@ -28,13 +28,14 @@ struct MixerScreen: View {
     private func strip(_ id: DeckID, knob: CGFloat, fader: CGFloat) -> some View {
         let deck = model.state(id)
         return VStack(spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
                 Text(id.letter)
                     .font(Theme.display(22))
                     .foregroundStyle(Theme.ink)
                 Text(deck.hasTrack ? deck.heardBPMText : "—")
                     .font(.system(size: 15, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Theme.ink)
+                PlayingMark(playing: deck.isPlaying, phase: deck.beatGrid?.phase(at: deck.playhead))
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
@@ -102,6 +103,26 @@ struct MixerScreen: View {
             MasterFader(value: Binding(get: { model.master }, set: { model.setMaster($0) }))
         }
         .padding(.horizontal, 4)
+    }
+}
+
+struct PlayingMark: View {
+    var playing: Bool
+    var phase: Double?
+
+    var body: some View {
+        Circle()
+            .fill(Theme.accent)
+            .frame(width: 8, height: 8)
+            .opacity(playing ? brightness : 0)
+            .accessibilityHidden(!playing)
+            .accessibilityLabel("Playing")
+    }
+
+    private var brightness: Double {
+        guard playing else { return 0 }
+        guard let phase else { return 0.9 }
+        return 0.28 + 0.72 * BeatFlash.intensity(phase: phase)
     }
 }
 

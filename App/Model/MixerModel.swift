@@ -11,8 +11,14 @@ final class MixerModel: ObservableObject {
     @Published var showImporter = false
     @Published var errorMessage: String?
     @Published private(set) var syncNotes: [DeckID: String] = [:]
+    /// Tempo reference. Deck A until something else is playing, or until the user picks one.
+    @Published private(set) var tempoMaster: DeckID = .a
+    /// The deck whose rate and phase stay locked to `tempoMaster`. Never the master itself.
+    @Published private(set) var syncLocked: DeckID?
 
     private var audio: MixerEngine?
+    private var masterPinned = false
+    private var aligning = false
     private var syncNoteTokens: [DeckID: UUID] = [:]
     private var timer: Timer?
     private var didStart = false
@@ -85,6 +91,7 @@ final class MixerModel: ObservableObject {
             audio?.pause(id)
             deck.isPlaying = false
             write(deck, to: id)
+            handoffMasterIfStopped(id)
             refreshNowPlaying()
             return
         }
@@ -92,9 +99,17 @@ final class MixerModel: ObservableObject {
             deck.playhead = 0
             queued[id] = false
         }
+        claimMasterIfUnpinned(id)
         deck.playStartedAt = Date()
         deck.isPlaying = true
         write(deck, to: id)
+        if syncLocked == id, tempoMaster != id {
+            if engageSync(id) {
+                refreshNowPlaying()
+                return
+            }
+            syncLocked = nil
+        }
         do {
             if queued[id] == true {
                 try requireEngine().resume(id)
@@ -134,6 +149,9 @@ final class MixerModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+        if !aligning {
+            realignLockedDeck(afterChangeTo: id)
+        }
     }
 
     func setLoop(_ id: DeckID, beats: Int) {
@@ -144,7 +162,7 @@ final class MixerModel: ObservableObject {
             deck.playhead = frame
         }
         guard let grid = deck.beatGrid else {
-            errorMessage = "No beat grid on deck \(id.letter) yet. On Decks, tap a tempo or set the BPM."
+            errorMessage = "No beat grid on deck \(id.letter). This track didn't show a steady beat."
             return
         }
         if deck.activeLoopBeats == beats {
@@ -161,62 +179,17 @@ final class MixerModel: ObservableObject {
             return
         }
         write(deck, to: id)
-        guard deck.isPlaying || queued[id] == true else { return }
-        do {
-            try transport(id, playing: deck.isPlaying)
-        } catch {
-            errorMessage = error.localizedDescription
+        if deck.isPlaying || queued[id] == true {
+            do {
+                try transport(id, playing: deck.isPlaying)
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
         }
-    }
-
-    func nudgeBPM(_ id: DeckID, by delta: Double) {
-        var deck = state(id)
-        guard deck.hasTrack else { return }
-        capturePlayhead(id, into: &deck)
-        let next = TempoNudge.apply(bpm: deck.beatGrid?.bpm ?? 120, delta: delta)
-        applyBPM(next, to: &deck)
-        deck.bpmConfidence = nil
-        deck.tapHint = nil
-        write(deck, to: id)
-        rescheduleIfLive(id)
-    }
-
-    func tapTempo(_ id: DeckID) {
-        var deck = state(id)
-        guard deck.hasTrack else { return }
-        if let bpm = deck.tap.registerTap(at: ProcessInfo.processInfo.systemUptime) {
-            capturePlayhead(id, into: &deck)
-            applyBPM(bpm, to: &deck)
-            deck.bpmConfidence = nil
-            deck.tapHint = "Tap tempo \(String(format: "%.1f", bpm))"
-            write(deck, to: id)
-            rescheduleIfLive(id)
-        } else {
-            deck.tapHint = "Tap again"
-            write(deck, to: id)
+        if !aligning {
+            realignLockedDeck(afterChangeTo: id)
         }
-    }
-
-    func nudgeGrid(_ id: DeckID, milliseconds: Double) {
-        shiftGrid(id) { $0.shiftingDownbeat(byMilliseconds: milliseconds) }
-    }
-
-    func nudgeGrid(_ id: DeckID, beats: Int) {
-        shiftGrid(id) { $0.shiftingDownbeat(byBeats: beats) }
-    }
-
-    func setCue(_ id: DeckID) {
-        var deck = state(id)
-        guard deck.hasTrack else { return }
-        capturePlayhead(id, into: &deck)
-        deck.cueFrame = deck.playhead
-        write(deck, to: id)
-    }
-
-    func jumpToCue(_ id: DeckID) {
-        guard let cue = state(id).cueFrame else { return }
-        update(id) { $0.isPlaying = false }
-        seek(id, toFrame: cue)
     }
 
     func setEQ(_ id: DeckID, band: EQBand, gain: Double) {
@@ -250,15 +223,19 @@ final class MixerModel: ObservableObject {
         pushGains()
     }
 
-    /// Both decks need a track and a tempo. Out-of-range tempos stay tappable
-    /// so the button can say why it refused.
+    func isMaster(_ id: DeckID) -> Bool { tempoMaster == id }
+
+    func isSyncLocked(_ id: DeckID) -> Bool { syncLocked == id }
+
+    /// The slave can lock. The master is the reference, so its own Sync button does nothing.
     func canSync(_ id: DeckID) -> Bool {
-        let follower = state(id)
-        let leader = state(id.other)
-        guard follower.hasTrack, leader.hasTrack else { return false }
-        guard !follower.isAnalyzing, !leader.isAnalyzing else { return false }
-        guard let followerGrid = follower.beatGrid, followerGrid.bpm > 0 else { return false }
-        guard let leaderGrid = leader.beatGrid, leaderGrid.bpm > 0 else { return false }
+        guard id != tempoMaster else { return false }
+        let slave = state(id)
+        let master = state(tempoMaster)
+        guard slave.hasTrack, master.hasTrack else { return false }
+        guard !slave.isAnalyzing, !master.isAnalyzing else { return false }
+        guard let slaveGrid = slave.beatGrid, slaveGrid.bpm > 0 else { return false }
+        guard let masterGrid = master.beatGrid, masterGrid.bpm > 0 else { return false }
         return true
     }
 
@@ -266,65 +243,27 @@ final class MixerModel: ObservableObject {
         syncNotes[id]
     }
 
-    /// Match this deck's effective tempo to the other deck, then nudge so downbeats line up.
-    /// The rate replaces any previous rate; it is not stacked on top of it.
-    /// A match past ±16%, including after picking the nearest half or double, changes nothing.
-    func sync(_ id: DeckID) {
-        guard canSync(id) else { return }
-        var follower = state(id)
-        let leader = state(id.other)
-        guard let followerGrid = follower.beatGrid, let leaderGrid = leader.beatGrid else { return }
+    func makeMaster(_ id: DeckID) {
+        guard tempoMaster != id else { return }
+        tempoMaster = id
+        masterPinned = true
+        if syncLocked == id { syncLocked = nil }
+        Haptics.tap()
+    }
 
-        capturePlayhead(id, into: &follower)
-        var leaderFrame = leader.playhead
-        if leader.isPlaying, let live = audio?.playhead(id.other) {
-            leaderFrame = live
-        }
-        write(follower, to: id)
-
-        let target = leaderGrid.bpm * leader.playbackRate
-        switch TempoSync.plan(sourceBPM: followerGrid.bpm, targetEffectiveBPM: target) {
-        case .unavailable:
-            return
-        case .outOfRange:
-            Haptics.warn()
-            showSyncNote(id, "Too far")
-        case .match(let match):
+    /// Turn the lock on or off. On locks the rate and the beat phase to the master.
+    /// A tempo more than ±16% away, after half and double time, does not lock.
+    func toggleSync(_ id: DeckID) {
+        if tempoMaster == id { return }
+        if syncLocked == id {
+            syncLocked = nil
             clearSyncNote(id)
-            let nearest = PhaseSync.alignedFrame(
-                follower: SyncDeck(
-                    frame: follower.playhead,
-                    bpm: followerGrid.bpm,
-                    firstDownbeatFrame: followerGrid.firstDownbeatFrame,
-                    sampleRate: followerGrid.sampleRate,
-                    rate: match.rate
-                ),
-                leader: SyncDeck(
-                    frame: leaderFrame,
-                    bpm: leaderGrid.bpm,
-                    firstDownbeatFrame: leaderGrid.firstDownbeatFrame,
-                    sampleRate: leaderGrid.sampleRate,
-                    rate: leader.playbackRate
-                ),
-                leaderBeatsPerFollowerBeat: match.leaderBeatsPerFollowerBeat,
-                fileLength: follower.frameCount
-            )
-            let aligned = PhaseSync.closestEquivalent(
-                to: nearest,
-                inside: follower.loop,
-                near: follower.playhead,
-                framesPerBeat: followerGrid.framesPerBeat
-            )
-            update(id) { $0.playbackRate = match.rate }
-            do {
-                try requireEngine().setPlaybackRate(id, rate: match.rate)
-            } catch {
-                errorMessage = error.localizedDescription
-                return
-            }
-            if aligned != follower.playhead {
-                seek(id, toFrame: aligned)
-            }
+            Haptics.tap()
+            return
+        }
+        guard canSync(id) else { return }
+        if engageSync(id) {
+            syncLocked = id
             Haptics.tap(.medium)
         }
     }
@@ -381,9 +320,14 @@ final class MixerModel: ObservableObject {
             } else {
                 deck.beatGrid = nil
                 deck.bpmConfidence = nil
-                deck.tapHint = "No grid — tap a tempo"
+                deck.tapHint = nil
             }
+            let relock = syncLocked
+            if syncLocked == id { syncLocked = nil }
             write(deck, to: id)
+            if let relock, relock != id, tempoMaster == id {
+                if !engageSync(relock) { syncLocked = nil }
+            }
             if let previous, previous != loaded.fileURL {
                 try? FileManager.default.removeItem(at: previous)
             }
@@ -406,6 +350,7 @@ final class MixerModel: ObservableObject {
                 deck.isPlaying = false
                 queued[id] = false
                 write(deck, to: id)
+                handoffMasterIfStopped(id)
                 refreshNowPlaying()
                 continue
             }
@@ -427,52 +372,95 @@ final class MixerModel: ObservableObject {
         queued[id] = true
     }
 
-    private func rescheduleIfLive(_ id: DeckID) {
-        let deck = state(id)
-        guard deck.isPlaying || queued[id] == true else { return }
-        do {
-            try transport(id, playing: deck.isPlaying)
-            if deck.isPlaying {
-                update(id) { $0.playStartedAt = Date() }
+    /// Sets the slave's rate and nudges it onto the master's beats.
+    /// Returns false when there is no grid or the tempo is more than ±16% away.
+    private func engageSync(_ id: DeckID) -> Bool {
+        guard id != tempoMaster else { return false }
+        var slave = state(id)
+        let master = state(tempoMaster)
+        guard let slaveGrid = slave.beatGrid, let masterGrid = master.beatGrid else { return false }
+        capturePlayhead(id, into: &slave)
+        var masterFrame = master.playhead
+        if master.isPlaying, let live = audio?.playhead(tempoMaster) {
+            masterFrame = live
+        }
+        write(slave, to: id)
+
+        switch MasterSync.lock(
+            master: SyncDeck(
+                frame: masterFrame,
+                bpm: masterGrid.bpm,
+                firstDownbeatFrame: masterGrid.firstDownbeatFrame,
+                sampleRate: masterGrid.sampleRate,
+                rate: max(master.playbackRate, 0.0001)
+            ),
+            slave: SyncDeck(
+                frame: slave.playhead,
+                bpm: slaveGrid.bpm,
+                firstDownbeatFrame: slaveGrid.firstDownbeatFrame,
+                sampleRate: slaveGrid.sampleRate,
+                rate: slave.playbackRate
+            ),
+            slaveFileLength: slave.frameCount,
+            loop: slave.loop
+        ) {
+        case .unavailable:
+            return false
+        case .outOfRange:
+            Haptics.warn()
+            showSyncNote(id, "Too far")
+            return false
+        case .lock(let lock):
+            clearSyncNote(id)
+            update(id) { $0.playbackRate = lock.rate }
+            do {
+                try requireEngine().setPlaybackRate(id, rate: lock.rate)
+            } catch {
+                errorMessage = error.localizedDescription
+                return false
             }
-        } catch {
-            errorMessage = error.localizedDescription
+            if abs(lock.alignedFrame - state(id).playhead) > 1 {
+                let already = aligning
+                aligning = true
+                seek(id, toFrame: lock.alignedFrame)
+                if !already { aligning = false }
+            } else if state(id).isPlaying {
+                do {
+                    try transport(id, playing: true)
+                } catch {
+                    errorMessage = error.localizedDescription
+                    return false
+                }
+            }
+            return true
         }
     }
 
-    private func applyBPM(_ bpm: Double, to deck: inout DeckState) {
-        if let grid = deck.beatGrid {
-            deck.beatGrid = grid.withBPM(bpm)
-        } else {
-            deck.beatGrid = BeatGrid(bpm: bpm, firstDownbeatFrame: 0, sampleRate: deck.sampleRate)
-            deck.bpmConfidence = nil
+    private func realignLockedDeck(afterChangeTo id: DeckID) {
+        guard let locked = syncLocked, !aligning else { return }
+        guard id == locked || id == tempoMaster else { return }
+        aligning = true
+        defer { aligning = false }
+        if !engageSync(locked) {
+            syncLocked = nil
         }
-        rebuildLoop(on: &deck)
     }
 
-    private func shiftGrid(_ id: DeckID, _ change: (BeatGrid) -> BeatGrid) {
-        var deck = state(id)
-        guard let grid = deck.beatGrid else {
-            errorMessage = "Set a tempo first. Then the grid can move."
-            return
-        }
-        capturePlayhead(id, into: &deck)
-        deck.beatGrid = change(grid)
-        deck.bpmConfidence = nil
-        rebuildLoop(on: &deck)
-        if deck.isPlaying {
-            deck.playStartedAt = Date()
-        }
-        write(deck, to: id)
-        rescheduleIfLive(id)
+    /// The first deck to play becomes the master, unless the user already picked one.
+    private func claimMasterIfUnpinned(_ id: DeckID) {
+        guard !masterPinned else { return }
+        guard tempoMaster == id || !state(tempoMaster).isPlaying else { return }
+        guard !state(id.other).isPlaying else { return }
+        tempoMaster = id
+        if syncLocked == id { syncLocked = nil }
     }
 
-    private func rebuildLoop(on deck: inout DeckState) {
-        guard let beats = deck.activeLoopBeats, let grid = deck.beatGrid else { return }
-        deck.loop = grid.loop(containing: deck.playhead, beats: beats, fileLength: deck.frameCount)
-        if deck.loop == nil {
-            deck.activeLoopBeats = nil
-        }
+    /// When the master stops and the other deck is still going, that deck takes over.
+    private func handoffMasterIfStopped(_ id: DeckID) {
+        guard tempoMaster == id, state(id.other).isPlaying else { return }
+        tempoMaster = id.other
+        masterPinned = false
+        if syncLocked == id.other { syncLocked = nil }
     }
 
     private func capturePlayhead(_ id: DeckID, into deck: inout DeckState) {

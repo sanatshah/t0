@@ -31,17 +31,15 @@ The screens use a light paper layout: warm off-white, cream cards, charcoal type
 
 Swipe sideways between three pages, or tap **Mix**, **A**, and **B** at the top. Three dots at the bottom mark the page. Mix is the page that opens.
 
-**A and B.** Each deck has its own page. Tap **Load into A** (or B) and choose an mp3, m4a, wav, or aiff from Files. The app copies it to a 44.1 kHz file in t0’s Documents folder (about 20 MB per minute) and looks for a tempo in the first 90 seconds. Then use **Play**, drag the waveform to scrub, **Set cue** to remember a point, and **Cue** to jump back there and pause. **Sync** matches this deck to the other one. **4 / 8 / 16** is the beat loop; tap the same number again to turn it off.
+**A and B.** Each deck has its own page. Tap **Load into A** (or B) and choose an mp3, m4a, wav, or aiff from Files. The app copies it to a 44.1 kHz file in t0’s Documents folder (about 20 MB per minute) and looks for a tempo and the first beat. Then use **Play**, drag the waveform to scrub, and **4 / 8 / 16** for a beat loop (tap the same number again to turn it off). The BPM is read-only. **Master** marks the tempo reference. The first deck you play is the master, until you tap **Master** on the other one. If the master stops and the other deck is still playing, that deck takes over. **Sync** on the other deck locks its speed and its beats to the master, and stays locked through a seek or a new loop. If the tempos are more than about 16% apart, after half time and double time, it says **Too far** and does not lock.
 
-If the BPM looks wrong, or it says no grid, use **−1 / −.1 / +.1 / +1** or **Tap**. **Beat grid** slides the downbeat by one beat or by 10 ms so the loop lines up with the kick. Nudging the BPM does not change the playback speed. It only moves the grid the loops snap to. After a sync, this page still shows that grid tempo, and a smaller line shows the tempo you hear.
-
-**Mix.** Two channel strips. Each one shows a small tempo, then **Hi**, **Mid**, and **Low** knobs, then a volume fader. Drag a knob up or down. Double-tap it to put that band back to flat. Under the strips are the crossfader and a small master volume. The crossfader is equal-power, so the middle is not a hole. Let go near the center and it settles there. Ticks on a waveform are the beat grid. A dashed line is the cue. A light orange band is the loop.
+**Mix.** Two channel strips. Each one shows a small tempo and an orange dot while that deck is playing (it flashes on the beat), then **Hi**, **Mid**, and **Low** knobs, then a volume fader. Drag a knob up or down. Double-tap it to put that band back to flat. Under the strips are the crossfader and a small master volume. The crossfader is equal-power, so the middle is not a hole. Let go near the center and it settles there. A light orange band on a deck's waveform is the loop.
 
 Audio keeps going when the screen locks or you leave the app, as long as a deck is actually playing. The silent switch does not mute it. Pause both decks and iOS is free to suspend the app. A phone call, or unplugging headphones, pauses playback.
 
 ## Tests
 
-The tempo detector, beat grid, loop lengths, waveform peaks, crossfader curve, tap tempo, tempo sync, EQ knob mapping, and the sample schedule live in `Packages/DeckMixCore`. They do not use AVFoundation, so they run without a phone:
+The tempo detector, beat-grid anchor, loop lengths, waveform peaks, crossfader curve, tap tempo, master/slave sync, EQ knob mapping, and the sample schedule live in `Packages/DeckMixCore`. They do not use AVFoundation, so they run without a phone:
 
 ```bash
 cd Packages/DeckMixCore
@@ -55,21 +53,21 @@ On a Mac, use the `swift` that comes with Xcode (`xcode-select` pointed at Xcode
 - Two `AVAudioPlayerNode` decks. Each one goes through an `AVAudioUnitTimePitch`, then a three-band `AVAudioUnitEQ` (low shelf at 100 Hz, parametric mid at 1 kHz, high shelf at 8 kHz), then that deck's fader. The faders sum into one mixer and the main output. iOS picks the route.
 - Load one file per deck from Files (mp3, m4a, wav, aiff), with the security-scoped URL held only while the file is read and converted.
 - Play, pause, and scrub.
-- Offline BPM and first-downbeat detection on load. Manual BPM nudge, tap tempo, and grid nudge when detection is off.
+- Offline BPM and first-beat detection on load. The grid is set from that, with no manual nudge.
 - Loops of 4, 8, or 16 beats. The loop starts on the beat the playhead is already in, the length is a whole number of samples, and the player repeats one buffer with `AVAudioPlayerNode`’s loop option so the wrap is not driven by a timer.
-- Overview waveforms from min/max peaks computed while the file is read, with a playhead, the loop, the cue, and beat ticks.
+- Overview waveforms from min/max peaks computed while the file is read, with a playhead, the loop, and beat ticks.
 - Per-deck three-band EQ, from about −26 dB to +6 dB, with flat in the middle of the knob. Volume fader, equal-power crossfader, master volume. The EQ is before the fader.
-- Per-deck sync. `AVAudioUnitTimePitch` changes the tempo and leaves the pitch where it is. The rate matches the other deck's effective tempo, or the nearest half or double when that sits closer to the original speed, and only within ±16%. The playhead then moves to the nearest beat so downbeats land together. Loops stay a whole number of beats on the source grid, so they are still 4, 8, or 16 beats at the new speed.
+- Master/slave sync. One deck is the tempo master. Sync on the other deck sets `AVAudioUnitTimePitch` so its effective tempo matches, or the nearest half or double, within ±16%, and moves the playhead so the beats line up. The lock stays on and re-aligns after a seek or a new loop. Pitch stays put. Loops stay a whole number of beats on the source grid.
 - Playback audio session so sound continues with the screen locked and in the background. Headphone unplug and audio interruptions pause the decks. Bluetooth play/pause pauses or resumes whatever was playing.
 
 ## Known limitations
 
 - No headphone cue, no split output, and no separate cue mix. That was left out on purpose.
-- No effects beyond the three-band EQ. Sync will stretch the tempo by at most 16% and keeps the original pitch. Farther than that, or when the other deck has no tempo, it does not change the rate. Half time and double time count as a match, so 62 against 124 does not double the file. Sync seeks that deck, so there is a short gap, the same as a scrub. The stretch sits after the loop buffer, so a loop seam can be a few milliseconds softer than with the rate at 1. Nudging the BPM still does not change playback speed. It only moves the beat grid.
-- Beat detection listens to the first 90 seconds, prefers a kick-like pulse between 70 and 175 BPM, and can miss half-time, sparse, or ambient tracks. Tap a tempo and nudge the grid when the ticks do not sit on the kicks.
+- No effects beyond the three-band EQ. Sync will stretch the tempo by at most 16% and keeps the original pitch. Farther than that, or when the master has no tempo, it does not lock. Half time and double time count as a match, so 62 against 124 does not double the file. Locking or re-aligning seeks that deck, so there is a short gap, the same as a scrub. The stretch sits after the loop buffer, so a loop seam can be a few milliseconds softer than with the rate at 1. Beat detection can miss a track with no drums. There is no manual tempo edit when it does.
+- Beat detection listens to the first 90 seconds, prefers a kick-like pulse between 70 and 175 BPM, and can miss half-time, sparse, or ambient tracks. There is no manual grid edit when the ticks miss the kicks.
 - Turning a loop on, or scrubbing, stops and reschedules that deck, so there is a short gap. Once the loop buffer is playing, the repeat itself is sample-accurate.
 - Scrubbing outside an active loop clears the loop.
-- One cue point per deck. Cue jumps there and pauses.
+- No cue points.
 - Tracks longer than 30 minutes are refused. Each loaded track is stored as 32-bit stereo 44.1 kHz CAF under t0 in the Files app, roughly 20 MB per minute. Deleting that file out from under a loaded deck will break playback until you load it again.
 - The lock screen shows a single title line, not two full decks. The play/pause button on a headset or speaker pauses or resumes both decks that were running.
 - A free Apple ID build expires after about 7 days and has to be run from Xcode again.
@@ -83,12 +81,12 @@ This copy was checked with `swift test` on Linux. Xcode and the iOS SDK are not 
 3. On page B, load a second song. On Mix, move both volumes, the crossfader, and the master. Both songs should come out of the same speaker. Turn Low down on A and confirm the bass drops. Double-tap that knob and confirm the bass comes back.
 4. If you have them, repeat on a Bluetooth speaker and on wired headphones.
 5. With a deck playing, lock the screen for a minute and confirm the music continues. Unlock and confirm the playhead caught up.
-6. Turn on a 4-beat, 8-beat, and 16-beat loop. Listen for a click at the seam and for the loop landing on the beat. If it is early or late, nudge the grid by 10 ms, or by a whole beat, and turn the loop on again.
-7. If the BPM is wrong or missing, tap a tempo and turn the loop on again.
-8. Scrub the waveform, set a cue, jump back to it, and confirm cue pauses.
+6. Turn on a 4-beat, 8-beat, and 16-beat loop. Listen for a click at the seam and for the loop landing on the beat the detector found.
+7. On Mix, with a deck playing, confirm the orange dot on that strip flashes with the beat and disappears when you pause.
+8. Scrub the waveform and confirm the playhead follows.
 9. Switch away to another app and come back.
 10. Unplug headphones, or take a call, and confirm the mix pauses instead of jumping to the phone speaker at full level.
-11. With both decks playing and a tempo on each, tap **Sync** on one deck. Its BPM should meet the other deck, or sit at half or double if one grid was counted that way, and the kicks should land together. A loop turned on afterward should still close on the beat. Two tempos more than about 16% apart should leave the speed alone and flash **Too far**.
+11. With both decks playing, the one you started first shows **Master**. Tap **Sync** on the other. Its BPM should meet the master, or sit at half or double, and the kicks should land together. Seek or turn a loop on and confirm they still line up. Pause the master and confirm the playing deck takes **Master**. Two tempos more than about 16% apart should leave the speed alone and flash **Too far**.
 
 ## Regenerating the Xcode project
 
