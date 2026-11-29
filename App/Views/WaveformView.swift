@@ -8,7 +8,6 @@ struct WaveformView: View {
     var cue: Double?
     var beatGrid: BeatGrid?
     var frameCount: Int
-    var accent: Color
     var onScrub: ((Double) -> Void)?
 
     var body: some View {
@@ -29,10 +28,11 @@ struct WaveformView: View {
     }
 
     private func draw(in context: GraphicsContext, size: CGSize) {
+        let mid = size.height / 2
         var center = Path()
-        center.move(to: CGPoint(x: 0, y: size.height / 2))
-        center.addLine(to: CGPoint(x: size.width, y: size.height / 2))
-        context.stroke(center, with: .color(.white.opacity(0.14)), lineWidth: 1)
+        center.move(to: CGPoint(x: 0, y: mid))
+        center.addLine(to: CGPoint(x: size.width, y: mid))
+        context.stroke(center, with: .color(Theme.ink.opacity(0.1)), lineWidth: 1)
 
         if let loop, loop.end > loop.start {
             let rect = CGRect(
@@ -41,20 +41,19 @@ struct WaveformView: View {
                 width: max(2, CGFloat(loop.end - loop.start) * size.width),
                 height: size.height
             )
-            context.fill(Path(rect), with: .color(Theme.loop.opacity(0.16)))
+            context.fill(Path(rect), with: .color(Theme.accent.opacity(0.14)))
         }
 
         let count = waveform.count
         if count > 0 {
             let barWidth = size.width / CGFloat(count)
-            let mid = size.height / 2
             for index in 0..<count {
                 let x = CGFloat(index) * barWidth
                 let played = (CGFloat(index) + 0.5) / CGFloat(count) <= CGFloat(min(1, max(0, playhead)))
                 let top = mid - CGFloat(waveform.maximums[index]) * (mid - 2)
                 let bottom = mid - CGFloat(waveform.minimums[index]) * (mid - 2)
                 let rect = CGRect(x: x, y: top, width: max(1, barWidth + 0.3), height: max(1.5, bottom - top))
-                context.fill(Path(rect), with: .color(accent.opacity(played ? 0.95 : 0.35)))
+                context.fill(Path(rect), with: .color(Theme.ink.opacity(played ? 0.92 : 0.30)))
             }
         }
 
@@ -65,17 +64,17 @@ struct WaveformView: View {
             var mark = Path()
             mark.move(to: CGPoint(x: x, y: 0))
             mark.addLine(to: CGPoint(x: x, y: size.height))
-            context.stroke(mark, with: .color(Theme.cue), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+            context.stroke(mark, with: .color(Theme.muted), style: StrokeStyle(lineWidth: 1.25, dash: [3, 3]))
         }
 
         let playX = CGFloat(min(1, max(0, playhead))) * size.width
         var playheadPath = Path()
         playheadPath.move(to: CGPoint(x: playX, y: 0))
         playheadPath.addLine(to: CGPoint(x: playX, y: size.height))
-        context.stroke(playheadPath, with: .color(.white), lineWidth: 1.5)
+        context.stroke(playheadPath, with: .color(Theme.accent), lineWidth: 1.5)
         context.fill(
-            Path(ellipseIn: CGRect(x: playX - 4, y: 3, width: 8, height: 8)),
-            with: .color(.white)
+            Path(ellipseIn: CGRect(x: playX - 4.5, y: mid - 4.5, width: 9, height: 9)),
+            with: .color(Theme.accent)
         )
     }
 
@@ -97,7 +96,7 @@ struct WaveformView: View {
                 var tick = Path()
                 tick.move(to: CGPoint(x: x, y: 0))
                 tick.addLine(to: CGPoint(x: x, y: bar ? 9 : 5))
-                context.stroke(tick, with: .color(.white.opacity(bar ? 0.85 : 0.35)), lineWidth: 1)
+                context.stroke(tick, with: .color(Theme.ink.opacity(bar ? 0.42 : 0.18)), lineWidth: 1)
             }
             frame += beatGrid.framesPerBeat
             beatIndex += 1

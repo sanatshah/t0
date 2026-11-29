@@ -16,8 +16,8 @@ struct DecksScreen: View {
                 gridBlock
                 if let hint = deck.tapHint {
                     Text(hint)
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(Theme.secondary)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.muted)
                 }
                 waveform
                 cueRow
@@ -27,7 +27,7 @@ struct DecksScreen: View {
                 } label: {
                     Label(deck.isPlaying ? "Pause" : "Play", systemImage: deck.isPlaying ? "pause.fill" : "play.fill")
                 }
-                .buttonStyle(FillButtonStyle(fill: Theme.accent(deckID).opacity(deck.hasTrack ? 1 : 0.35)))
+                .buttonStyle(FillButtonStyle(fill: Theme.ink.opacity(deck.hasTrack ? 1 : 0.35), foreground: .white))
                 .disabled(!deck.hasTrack)
                 .accessibilityLabel(deck.isPlaying ? "Pause \(deckID.name)" : "Play \(deckID.name)")
 
@@ -36,40 +36,42 @@ struct DecksScreen: View {
                 } label: {
                     if deck.isAnalyzing {
                         HStack(spacing: 10) {
-                            ProgressView().tint(.white)
+                            ProgressView().tint(Theme.ink)
                             Text("Reading \(deckID.name)…")
                         }
                     } else {
                         Text("Load into \(deckID.letter)")
                     }
                 }
-                .buttonStyle(FillButtonStyle(fill: Color.white.opacity(deck.isAnalyzing ? 0.12 : 0.16)))
+                .buttonStyle(FillButtonStyle(fill: Theme.card, foreground: Theme.ink))
                 .disabled(deck.isAnalyzing)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 28)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .background(Theme.background)
+        .paperScreen()
     }
 
     private var selector: some View {
         HStack(spacing: 8) {
             ForEach(DeckID.allCases) { id in
+                let selected = model.selectedDeck == id
                 Button {
                     model.selectedDeck = id
                 } label: {
                     Text(id.name)
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .font(.system(size: 16, weight: .semibold))
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .foregroundStyle(model.selectedDeck == id ? Color.black : Color.white)
+                        .foregroundStyle(selected ? Theme.paper : Theme.ink)
                         .background(
-                            model.selectedDeck == id ? Theme.accent(id) : Color.white.opacity(0.08),
+                            selected ? Theme.ink : Theme.card,
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                         )
+                        .shadow(color: selected ? .clear : Theme.shadow, radius: 6, y: 2)
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(model.selectedDeck == id ? .isSelected : [])
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
     }
@@ -77,11 +79,12 @@ struct DecksScreen: View {
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(deck.title)
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Theme.ink)
                 .lineLimit(2)
             Text(clockLine)
-                .font(.system(size: 15, weight: .medium, design: .rounded).monospacedDigit())
-                .foregroundStyle(Theme.secondary)
+                .font(.system(size: 15, weight: .medium).monospacedDigit())
+                .foregroundStyle(Theme.muted)
         }
     }
 
@@ -94,21 +97,32 @@ struct DecksScreen: View {
     private var tempoBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(deck.hasTrack ? "\(deck.bpmText) BPM" : "Tempo")
-                    .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(deck.hasTrack ? "\(deck.bpmText) BPM" : "Tempo")
+                        .font(Theme.display(28).monospacedDigit())
+                        .foregroundStyle(Theme.ink)
+                    if deck.hasTrack, abs(deck.playbackRate - 1) > 0.004 {
+                        Text("Heard \(deck.heardBPMText)  ·  ×\(String(format: "%.2f", deck.playbackRate))")
+                            .font(.system(size: 13, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
                 Spacer()
                 Button {
                     Haptics.tap(.medium)
                     model.tapTempo(deckID)
                 } label: {
                     Text("Tap")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .font(.system(size: 15, weight: .semibold))
+                        .tracking(1.1)
+                        .textCase(.uppercase)
                         .frame(width: 72, height: 48)
-                        .foregroundStyle(.black)
-                        .background(Theme.cue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(Theme.paper)
+                        .background(Theme.ink, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(!deck.hasTrack)
+                .opacity(deck.hasTrack ? 1 : 0.4)
                 .accessibilityLabel("Tap tempo")
             }
             HStack(spacing: 8) {
@@ -123,8 +137,7 @@ struct DecksScreen: View {
     private var gridBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Beat grid")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundStyle(Theme.tertiary)
+                .paperLabel()
             HStack(spacing: 8) {
                 gridButton("−1", caption: "beat") { model.nudgeGrid(deckID, beats: -1) }
                 gridButton("−10", caption: "ms") { model.nudgeGrid(deckID, milliseconds: -10) }
@@ -143,21 +156,21 @@ struct DecksScreen: View {
                 cue: deck.cueFrame.map { fraction($0, of: deck.frameCount) },
                 beatGrid: deck.beatGrid,
                 frameCount: deck.frameCount,
-                accent: Theme.accent(deckID),
                 onScrub: deck.hasTrack ? { model.scrub(deckID, fraction: $0) } : nil
             )
             if deck.isAnalyzing {
                 VStack(spacing: 8) {
-                    ProgressView().tint(.white)
+                    ProgressView().tint(Theme.ink)
                     Text("Converting and finding the beat grid…")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(Theme.secondary)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.muted)
                 }
             }
         }
         .frame(height: 120)
-        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .paperCard(radius: 12)
     }
 
     private var cueRow: some View {
@@ -168,7 +181,7 @@ struct DecksScreen: View {
             } label: {
                 Text("Set cue")
             }
-            .buttonStyle(FillButtonStyle(fill: Color.white.opacity(0.1)))
+            .buttonStyle(FillButtonStyle(fill: Theme.card, foreground: Theme.ink))
             .disabled(!deck.hasTrack)
 
             Button {
@@ -178,8 +191,8 @@ struct DecksScreen: View {
                 Text("Cue")
             }
             .buttonStyle(FillButtonStyle(
-                fill: deck.cueFrame == nil ? Color.white.opacity(0.08) : Theme.cue,
-                foreground: deck.cueFrame == nil ? .white : .black
+                fill: deck.cueFrame == nil ? Theme.card : Theme.ink,
+                foreground: deck.cueFrame == nil ? Theme.muted : .white
             ))
             .disabled(deck.cueFrame == nil)
             .accessibilityLabel("Jump to cue")
@@ -192,13 +205,15 @@ struct DecksScreen: View {
             model.nudgeBPM(deckID, by: delta)
         } label: {
             Text(title)
-                .font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit())
+                .font(.system(size: 18, weight: .semibold).monospacedDigit())
                 .frame(maxWidth: .infinity, minHeight: 48)
-                .foregroundStyle(.white)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .foregroundStyle(Theme.ink)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: Theme.shadow, radius: 6, y: 2)
         }
         .buttonStyle(.plain)
         .disabled(!deck.hasTrack)
+        .opacity(deck.hasTrack ? 1 : 0.4)
         .accessibilityLabel("Tempo \(title)")
     }
 
@@ -209,17 +224,19 @@ struct DecksScreen: View {
         } label: {
             VStack(spacing: 0) {
                 Text(title)
-                    .font(.system(size: 16, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 16, weight: .semibold).monospacedDigit())
                 Text(caption)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(Theme.secondary)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, minHeight: 48)
-            .foregroundStyle(.white)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .foregroundStyle(Theme.ink)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: Theme.shadow, radius: 6, y: 2)
         }
         .buttonStyle(.plain)
         .disabled(deck.beatGrid == nil)
+        .opacity(deck.beatGrid == nil ? 0.4 : 1)
         .accessibilityLabel("Grid \(title) \(caption)")
     }
 

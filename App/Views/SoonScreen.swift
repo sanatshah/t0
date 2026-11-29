@@ -2,19 +2,22 @@ import SwiftUI
 
 struct SoonScreen: View {
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             Spacer()
+            Text("Later")
+                .paperLabel(size: 12)
             Text("Coming soon")
-                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .font(Theme.display(34))
+                .foregroundStyle(Theme.ink)
             Text("This page is empty on purpose.\nNothing is assigned to it in v1.")
-                .font(.system(size: 17, weight: .medium, design: .rounded))
-                .foregroundStyle(Theme.secondary)
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)
             Spacer()
             Spacer()
         }
         .padding(.horizontal, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.background)
+        .paperScreen()
     }
 }

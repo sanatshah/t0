@@ -6,7 +6,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            Theme.background.ignoresSafeArea()
+            Theme.paper.ignoresSafeArea()
             VStack(spacing: 0) {
                 header
                 TabView(selection: $page) {
@@ -15,9 +15,11 @@ struct RootView: View {
                     SoonScreen().tag(2)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
+                pageDots
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
+        .tint(Theme.accent)
         .onAppear { model.start() }
         .fileImporter(
             isPresented: $model.showImporter,
@@ -33,18 +35,18 @@ struct RootView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Text("Deck Mix")
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .foregroundStyle(Theme.text)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Theme.ink)
             Spacer(minLength: 8)
             pageButton("Mix", index: 0)
             pageButton("Decks", index: 1)
             pageButton("Later", index: 2)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
     }
 
     private func pageButton(_ title: String, index: Int) -> some View {
@@ -52,13 +54,39 @@ struct RootView: View {
             page = index
         } label: {
             Text(title)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .foregroundStyle(page == index ? Color.white : Theme.secondary)
-                .background(page == index ? Color.white.opacity(0.14) : Color.clear, in: Capsule())
+                .font(.system(size: 12, weight: page == index ? .semibold : .medium))
+                .tracking(0.8)
+                .textCase(.uppercase)
+                .padding(.horizontal, 2)
+                .padding(.vertical, 6)
+                .foregroundStyle(page == index ? Theme.ink : Theme.muted)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(page == index ? .isSelected : [])
+    }
+
+    private var pageDots: some View {
+        HStack(spacing: 6) {
+            pageDot("Mix", index: 0)
+            pageDot("Decks", index: 1)
+            pageDot("Later", index: 2)
+        }
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+    }
+
+    private func pageDot(_ title: String, index: Int) -> some View {
+        Button {
+            page = index
+        } label: {
+            Circle()
+                .fill(page == index ? Theme.accent : Theme.faint)
+                .frame(width: 7, height: 7)
+                .frame(width: 28, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
         .accessibilityAddTraits(page == index ? .isSelected : [])
     }
 
