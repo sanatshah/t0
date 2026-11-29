@@ -39,6 +39,15 @@ public struct BeatGrid: Equatable {
         return max(1, Int((sampleRate * 60.0 / bpm).rounded()))
     }
 
+    /// 0 at a beat, just under 1 at the frame before the next beat.
+    public func phase(at frame: Int) -> Double {
+        let period = framesPerBeat
+        guard period > 0 else { return 0 }
+        let remainder = (frame - firstDownbeatFrame) % period
+        let into = remainder >= 0 ? remainder : remainder + period
+        return Double(into) / Double(period)
+    }
+
     public func withBPM(_ bpm: Double) -> BeatGrid {
         BeatGrid(
             bpm: TempoNudge.apply(bpm: bpm, delta: 0),

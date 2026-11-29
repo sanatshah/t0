@@ -51,6 +51,19 @@ final class BeatAnalysisTests: XCTestCase {
         XCTAssertNil(BeatAnalysis.detect(samples: [], sampleRate: 44_100))
     }
 
+    func testLeadingClickDoesNotStealTheDownbeat() {
+        let sampleRate = 44_100.0
+        let downbeat = Int(sampleRate * 0.5)
+        var samples = renderKicks(bpm: 120, sampleRate: sampleRate, firstFrame: downbeat, bars: 8)
+        let clickAt = Int(sampleRate * 0.05)
+        let clickLength = Int(sampleRate * 0.02)
+        for index in 0..<clickLength {
+            let time = Float(index) / Float(sampleRate)
+            samples[clickAt + index] += exp(-time * 80) * 0.9
+        }
+        expectTempo(samples, sampleRate: sampleRate, bpm: 120, downbeat: downbeat)
+    }
+
     func testNoiseDoesNotInventATempo() {
         var state: UInt64 = 7
         var samples = [Float](repeating: 0, count: 44_100 * 6)
