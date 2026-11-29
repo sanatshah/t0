@@ -7,13 +7,14 @@ struct MixerScreen: View {
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.height < 700
-            let knob: CGFloat = compact ? 48 : 58
-            let fader: CGFloat = compact ? 112 : 150
-            VStack(spacing: 10) {
+            let knob: CGFloat = compact ? 42 : 52
+            let fader: CGFloat = compact ? 84 : 120
+            VStack(spacing: 8) {
                 HStack(alignment: .top, spacing: 12) {
                     strip(.a, knob: knob, fader: fader)
                     strip(.b, knob: knob, fader: fader)
                 }
+                wetSliders
                 crossfader
                 master
             }
@@ -56,6 +57,10 @@ struct MixerScreen: View {
                 label: "\(id.name) volume"
             )
             .frame(height: fader)
+            HStack(spacing: 4) {
+                sendButton("Echo", on: deck.echoSend) { model.setEchoSend(id, !deck.echoSend) }
+                sendButton("Delay", on: deck.delaySend) { model.setDelaySend(id, !deck.delaySend) }
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 10)
@@ -74,6 +79,41 @@ struct MixerScreen: View {
             accessibilityName: "\(id.name) \(title)",
             onReset: { model.resetEQ(id, band: band) }
         )
+    }
+
+    private func sendButton(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.6)
+                .textCase(.uppercase)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity)
+                .frame(height: 26)
+                .foregroundStyle(on ? Color.white : Theme.ink)
+                .background(on ? Theme.accent : Theme.recess, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var wetSliders: some View {
+        VStack(spacing: 4) {
+            wetSlider("Echo", value: Binding(get: { model.echoWet }, set: { model.setEchoWet($0) }))
+            wetSlider("Delay", value: Binding(get: { model.delayWet }, set: { model.setDelayWet($0) }))
+        }
+    }
+
+    private func wetSlider(_ title: String, value: Binding<Double>) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .paperLabel(size: 10)
+                .frame(width: 52, alignment: .leading)
+            MasterFader(value: value, name: "\(title) wet")
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var crossfader: some View {
@@ -252,6 +292,7 @@ struct VerticalFader: View {
 
 struct MasterFader: View {
     @Binding var value: Double
+    var name: String = "Master volume"
 
     var body: some View {
         GeometryReader { geo in
@@ -280,7 +321,7 @@ struct MasterFader: View {
         }
         .frame(height: 28)
         .accessibilityElement()
-        .accessibilityLabel("Master volume")
+        .accessibilityLabel(name)
         .accessibilityValue("\(Int((min(1, max(0, value)) * 100).rounded())) percent")
         .accessibilityAdjustableAction { direction in
             switch direction {

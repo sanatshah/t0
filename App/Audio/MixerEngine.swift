@@ -4,9 +4,13 @@ import Foundation
 import MediaPlayer
 import UIKit
 
-/// Each deck is player → time pitch → EQ → fader, then both faders sum
-/// into one mixer and the engine's main output. Whatever route iOS is using
-/// — phone, wired, Bluetooth — is the only output.
+/// Each deck is player → time pitch → EQ → fader → main mix (dry).
+/// The fader also fans out, post-fader, into per-deck send mixers for echo
+/// and delay. Those sends sum into one effect each, and the effect returns
+/// land on later buses of the main mix. Nothing feeds an effect back into a
+/// deck, so the graph has no cycle. Turning a send down stops new audio from
+/// entering that effect; the unit itself keeps running, so the tail rings out.
+/// Whatever route iOS is using — phone, wired, Bluetooth — is the only output.
 final class MixerEngine {
     static let sampleRate: Double = 44_100
 
@@ -22,6 +26,17 @@ final class MixerEngine {
     let eqB = AVAudioUnitEQ(numberOfBands: 3)
     let faderA = AVAudioMixerNode()
     let faderB = AVAudioMixerNode()
+    /// One mixer per send so a channel can leave the effect without cutting the other channel or the tail.
+    let echoSendA = AVAudioMixerNode()
+    let echoSendB = AVAudioMixerNode()
+    let delaySendA = AVAudioMixerNode()
+    let delaySendB = AVAudioMixerNode()
+    let echoBus = AVAudioMixerNode()
+    let delayBus = AVAudioMixerNode()
+    let echo = AVAudioUnitDelay()
+    let delay = AVAudioUnitDelay()
+    let echoReturn = AVAudioMixerNode()
+    let delayReturn = AVAudioMixerNode()
     let mix = AVAudioMixerNode()
 
     var onRemotePlay: (() -> Void)?
@@ -40,6 +55,10 @@ final class MixerEngine {
     private var scheduleB: [ScheduledSegment] = []
     private var connectedFormat: AVAudioFormat?
     private let session = AVAudioSession.sharedInstance()
+    private var echoSendOn = (a: false, b: false)
+    private var delaySendOn = (a: false, b: false)
+    private var echoWetLevel: Float = 0.45
+    private var delayWetLevel: Float = 0.45
 
     init() throws {
         try session.setCategory(.playback, mode: .default, options: [])
@@ -50,6 +69,8 @@ final class MixerEngine {
         pitchB.pitch = 0
         configure(eqA)
         configure(eqB)
+        configureEcho(echo)
+        configureDelay(delay)
         engine.attach(playerA)
         engine.attach(playerB)
         engine.attach(pitchA)
@@ -58,6 +79,16 @@ final class MixerEngine {
         engine.attach(eqB)
         engine.attach(faderA)
         engine.attach(faderB)
+        engine.attach(echoSendA)
+        engine.attach(echoSendB)
+        engine.attach(delaySendA)
+        engine.attach(delaySendB)
+        engine.attach(echoBus)
+        engine.attach(delayBus)
+        engine.attach(echo)
+        engine.attach(delay)
+        engine.attach(echoReturn)
+        engine.attach(delayReturn)
         engine.attach(mix)
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 2) else {
             throw EngineError.unexpectedFormat
@@ -198,6 +229,52 @@ final class MixerEngine {
         unit.bands[2].gain = Float(ChannelEQ.clamped(high))
     }
 
+    func setEchoSend(_ deck: DeckID, enabled: Bool) {
+        switch deck {
+        case .a: echoSendOn.a = enabled
+        case .b: echoSendOn.b = enabled
+        }
+        applyEffectGains()
+    }
+
+    func setDelaySend(_ deck: DeckID, enabled: Bool) {
+        switch deck {
+        case .a: delaySendOn.a = enabled
+        case .b: delaySendOn.b = enabled
+        }
+        applyEffectGains()
+    }
+
+    /// Wet return level, 0...1. The dry deck path is not turned down.
+    func setEchoWet(_ value: Double) {
+        echoWetLevel = Float(EffectTiming.wet(value))
+        applyEffectGains()
+    }
+
+    func setDelayWet(_ value: Double) {
+        delayWetLevel = Float(EffectTiming.wet(value))
+        applyEffectGains()
+    }
+
+    /// `value` is 0...1. The unit wants percent.
+    func setEchoFeedback(_ value: Double) {
+        echo.feedback = Float(EffectTiming.feedback(value) * 100)
+    }
+
+    func setDelayFeedback(_ value: Double) {
+        delay.feedback = Float(EffectTiming.feedback(value) * 100)
+    }
+
+    func setEffectTimes(echo echoTime: Double, delay delayTime: Double) {
+        echo.delayTime = clampedDelay(echoTime)
+        delay.delayTime = clampedDelay(delayTime)
+    }
+
+    private func clampedDelay(_ seconds: Double) -> TimeInterval {
+        let value = seconds.isFinite ? seconds : EffectTiming.minimumSeconds
+        return min(EffectTiming.maximumSeconds, max(EffectTiming.minimumSeconds, value))
+    }
+
     func updateNowPlaying(title: String, playing: Bool) {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: title,
@@ -210,15 +287,61 @@ final class MixerEngine {
         engine.connect(playerA, to: pitchA, format: format)
         engine.connect(pitchA, to: eqA, format: format)
         engine.connect(eqA, to: faderA, format: format)
-        engine.connect(faderA, to: mix, fromBus: 0, toBus: 0, format: format)
+        engine.connect(faderA, to: [
+            AVAudioConnectionPoint(node: mix, bus: 0),
+            AVAudioConnectionPoint(node: echoSendA, bus: 0),
+            AVAudioConnectionPoint(node: delaySendA, bus: 0),
+        ], fromBus: 0, format: format)
+
         engine.connect(playerB, to: pitchB, format: format)
         engine.connect(pitchB, to: eqB, format: format)
         engine.connect(eqB, to: faderB, format: format)
-        engine.connect(faderB, to: mix, fromBus: 0, toBus: 1, format: format)
+        engine.connect(faderB, to: [
+            AVAudioConnectionPoint(node: mix, bus: 1),
+            AVAudioConnectionPoint(node: echoSendB, bus: 0),
+            AVAudioConnectionPoint(node: delaySendB, bus: 0),
+        ], fromBus: 0, format: format)
+
+        engine.connect(echoSendA, to: echoBus, fromBus: 0, toBus: 0, format: format)
+        engine.connect(echoSendB, to: echoBus, fromBus: 0, toBus: 1, format: format)
+        engine.connect(echoBus, to: echo, format: format)
+        engine.connect(echo, to: echoReturn, format: format)
+        engine.connect(echoReturn, to: mix, fromBus: 0, toBus: 2, format: format)
+
+        engine.connect(delaySendA, to: delayBus, fromBus: 0, toBus: 0, format: format)
+        engine.connect(delaySendB, to: delayBus, fromBus: 0, toBus: 1, format: format)
+        engine.connect(delayBus, to: delay, format: format)
+        engine.connect(delay, to: delayReturn, format: format)
+        engine.connect(delayReturn, to: mix, fromBus: 0, toBus: 3, format: format)
+
         engine.connect(mix, to: engine.mainMixerNode, format: format)
         connectedFormat = format
         playerA.volume = 1
         playerB.volume = 1
+        applyEffectGains()
+    }
+
+    private func applyEffectGains() {
+        echoSendA.outputVolume = echoSendOn.a ? 1 : 0
+        echoSendB.outputVolume = echoSendOn.b ? 1 : 0
+        delaySendA.outputVolume = delaySendOn.a ? 1 : 0
+        delaySendB.outputVolume = delaySendOn.b ? 1 : 0
+        echoReturn.outputVolume = echoWetLevel
+        delayReturn.outputVolume = delayWetLevel
+    }
+
+    private func configureEcho(_ unit: AVAudioUnitDelay) {
+        unit.wetDryMix = 100
+        unit.feedback = 70
+        unit.lowPassCutoff = 2_200
+        unit.delayTime = EffectTiming.seconds(fraction: .half, bpm: EffectTiming.fallbackBPM)
+    }
+
+    private func configureDelay(_ unit: AVAudioUnitDelay) {
+        unit.wetDryMix = 100
+        unit.feedback = 35
+        unit.lowPassCutoff = 14_000
+        unit.delayTime = EffectTiming.seconds(fraction: .quarter, bpm: EffectTiming.fallbackBPM)
     }
 
     private func configure(_ eq: AVAudioUnitEQ) {
@@ -261,6 +384,16 @@ final class MixerEngine {
         engine.disconnectNodeOutput(eqB)
         engine.disconnectNodeOutput(faderA)
         engine.disconnectNodeOutput(faderB)
+        engine.disconnectNodeOutput(echoSendA)
+        engine.disconnectNodeOutput(echoSendB)
+        engine.disconnectNodeOutput(delaySendA)
+        engine.disconnectNodeOutput(delaySendB)
+        engine.disconnectNodeOutput(echoBus)
+        engine.disconnectNodeOutput(delayBus)
+        engine.disconnectNodeOutput(echo)
+        engine.disconnectNodeOutput(delay)
+        engine.disconnectNodeOutput(echoReturn)
+        engine.disconnectNodeOutput(delayReturn)
         engine.disconnectNodeOutput(mix)
         connect(format)
         engine.prepare()

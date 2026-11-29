@@ -13,6 +13,7 @@ struct RootView: View {
                     MixerScreen(model: model).tag(0)
                     DeckScreen(model: model, deckID: .a).tag(1)
                     DeckScreen(model: model, deckID: .b).tag(2)
+                    FXScreen(model: model).tag(3)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 pageDots
@@ -43,6 +44,7 @@ struct RootView: View {
             pageButton("Mix", index: 0)
             pageButton("A", index: 1)
             pageButton("B", index: 2)
+            pageButton("FX", index: 3)
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
@@ -70,6 +72,7 @@ struct RootView: View {
             pageDot("Mix", index: 0)
             pageDot("A", index: 1)
             pageDot("B", index: 2)
+            pageDot("FX", index: 3)
         }
         .padding(.top, 2)
         .padding(.bottom, 8)
