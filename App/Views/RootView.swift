@@ -12,7 +12,6 @@ struct RootView: View {
                 TabView(selection: $page) {
                     MixerScreen(model: model).tag(0)
                     DecksScreen(model: model).tag(1)
-                    SoonScreen().tag(2)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 pageDots
@@ -27,7 +26,7 @@ struct RootView: View {
             allowsMultipleSelection: false,
             onCompletion: model.handlePickedFile
         )
-        .alert("Deck Mix", isPresented: errorIsPresented) {
+        .alert("t0", isPresented: errorIsPresented) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.errorMessage ?? "")
@@ -36,13 +35,12 @@ struct RootView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Deck Mix")
+            Text("t0")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Theme.ink)
             Spacer(minLength: 8)
             pageButton("Mix", index: 0)
             pageButton("Decks", index: 1)
-            pageButton("Later", index: 2)
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
@@ -69,7 +67,6 @@ struct RootView: View {
         HStack(spacing: 6) {
             pageDot("Mix", index: 0)
             pageDot("Decks", index: 1)
-            pageDot("Later", index: 2)
         }
         .padding(.top, 2)
         .padding(.bottom, 8)

@@ -17,7 +17,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "6396FAA2DCE0CEABA4F0F4A5"
-               BuildableName = "DeckMix.app"
+               BuildableName = "t0.app"
                BlueprintName = "DeckMix"
                ReferencedContainer = "container:DeckMix.xcodeproj">
             </BuildableReference>
@@ -34,7 +34,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "6396FAA2DCE0CEABA4F0F4A5"
-            BuildableName = "DeckMix.app"
+            BuildableName = "t0.app"
             BlueprintName = "DeckMix"
             ReferencedContainer = "container:DeckMix.xcodeproj">
          </BuildableReference>
@@ -59,7 +59,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "6396FAA2DCE0CEABA4F0F4A5"
-            BuildableName = "DeckMix.app"
+            BuildableName = "t0.app"
             BlueprintName = "DeckMix"
             ReferencedContainer = "container:DeckMix.xcodeproj">
          </BuildableReference>
@@ -78,7 +78,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "6396FAA2DCE0CEABA4F0F4A5"
-            BuildableName = "DeckMix.app"
+            BuildableName = "t0.app"
             BlueprintName = "DeckMix"
             ReferencedContainer = "container:DeckMix.xcodeproj">
          </BuildableReference>

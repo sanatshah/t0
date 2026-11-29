@@ -179,7 +179,7 @@ final class MixerEngine {
     func updateNowPlaying(title: String, playing: Bool) {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: title,
-            MPMediaItemPropertyArtist: "Deck Mix",
+            MPMediaItemPropertyArtist: "t0",
             MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
         ]
     }

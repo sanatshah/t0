@@ -228,11 +228,11 @@ enum TrackLoadError: LocalizedError {
         case .empty:
             return "That file has no audio in it."
         case .tooLong:
-            return "Deck Mix keeps a 44.1 kHz copy of each track. This one is over 30 minutes, which is past the v1 limit."
+            return "t0 keeps a 44.1 kHz copy of each track. This one is over 30 minutes, which is past the v1 limit."
         case .unreadable:
             return "That file couldn't be read. If it's in iCloud, open it in Files, wait until it finishes downloading, then pick it again."
         case .convertFailed:
-            return "That file didn't convert. Deck Mix plays mp3, m4a, wav, and aiff."
+            return "That file didn't convert. t0 plays mp3, m4a, wav, and aiff."
         }
     }
 }
