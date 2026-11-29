@@ -39,7 +39,7 @@ final class MixerModel: ObservableObject {
             audio = engine
             pushGains()
         } catch {
-            errorMessage = "Audio didn't start. Force-quit Deck Mix and open it again."
+            errorMessage = "Audio didn't start. Force-quit t0 and open it again."
         }
         let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             self?.tick()
@@ -519,7 +519,7 @@ final class MixerModel: ObservableObject {
         let playing = DeckID.allCases.filter { state($0).isPlaying }
         let title: String
         if playing.isEmpty {
-            title = "Deck Mix"
+            title = "t0"
         } else {
             title = playing.map { "\($0.letter) · \(state($0).title)" }.joined(separator: "  ")
         }

@@ -1,4 +1,4 @@
-# Deck Mix
+# t0
 
 A two-deck mixer for one iPhone. Deck A and deck B play into the same output: the speaker, the wired headphones, or the Bluetooth device iOS is already using. There is no headphone cue and no split output.
 
@@ -21,7 +21,7 @@ You need a Mac with Xcode 15 or newer (the version from the Mac App Store is fin
 7. At the top of the Xcode window, set the run destination to your iPhone. Do not leave it on a simulator if you want to hear a real route and lock the screen.
 8. Press the Run button, or Command-R.
 9. The first launch usually fails until the phone trusts your signing certificate. On the iPhone open **Settings → General → VPN & Device Management** (on some versions the row is just **Device Management**). Under Developer App, tap your Apple ID, then Trust.
-10. Press Run in Xcode again. Deck Mix should open.
+10. Press Run in Xcode again. t0 should open. The home screen name is t0. The Xcode project and target stay named DeckMix, and the bundle identifier stays `personal.sunny.deckmix`.
 
 A free Personal Team profile lasts about 7 days. When the icon no longer opens, plug the phone back in, open this project, and press Run again. You do not need to change any code. Apple’s free accounts can only hold a few apps at a time; if signing fails with a message about too many App IDs, delete an old sideloaded app from the phone and try again.
 
@@ -29,15 +29,13 @@ A free Personal Team profile lasts about 7 days. When the icon no longer opens, 
 
 The screens use a light paper layout: warm off-white, cream cards, charcoal type, and one burnt-orange accent. The phone is kept in light appearance.
 
-Swipe sideways between three pages, or tap **Mix**, **Decks**, and **Later** at the top. The dots at the bottom mark the page.
+Swipe sideways between two pages, or tap **Mix** and **Decks** at the top. Two dots at the bottom mark the page.
 
-**Decks.** Pick A or B, tap **Load into A** (or B), and choose an mp3, m4a, wav, or aiff from Files. The app copies it to a 44.1 kHz file in Deck Mix’s Documents folder (about 20 MB per minute) and looks for a tempo in the first 90 seconds. Then use **Play**, drag the waveform to scrub, **Set cue** to remember a point, and **Cue** to jump back there and pause.
+**Decks.** Pick A or B, tap **Load into A** (or B), and choose an mp3, m4a, wav, or aiff from Files. The app copies it to a 44.1 kHz file in t0’s Documents folder (about 20 MB per minute) and looks for a tempo in the first 90 seconds. Then use **Play**, drag the waveform to scrub, **Set cue** to remember a point, and **Cue** to jump back there and pause.
 
 If the BPM looks wrong, or it says no grid, use **−1 / −.1 / +.1 / +1** or **Tap**. **Beat grid** slides the downbeat by one beat or by 10 ms so the loop lines up with the kick. Nudging the BPM does not change the playback speed. It only moves the grid the loops snap to. After a sync, this page still shows that grid tempo, and a smaller line shows the tempo you hear.
 
 **Mix.** Each deck is a waveform, then its letter and the BPM you are hearing, with **Sync** on the right. Under that, a volume fader and a 4 / 8 / 16 beat loop for each deck (tap the same number again to turn it off), then the crossfader and a small master volume. **Sync** sets that deck's speed so its tempo matches the other deck, including half time and double time when that is closer, and nudges the playhead so the downbeats line up. If the other deck has no track or no tempo, Sync is dimmed. If the required speed is more than about 16% off, nothing changes and the button says **Too far** for a moment. The crossfader is equal-power, so the middle is not a hole. Let go near the center and it settles there. Ticks on a waveform are the beat grid. A dashed line is the cue. A light orange band is the loop. Play and pause live on the Decks page.
-
-**Later.** Empty on purpose.
 
 Audio keeps going when the screen locks or you leave the app, as long as a deck is actually playing. The silent switch does not mute it. Pause both decks and iOS is free to suspend the app. A phone call, or unplugging headphones, pauses playback.
 
@@ -72,16 +70,15 @@ On a Mac, use the `swift` that comes with Xcode (`xcode-select` pointed at Xcode
 - Turning a loop on, or scrubbing, stops and reschedules that deck, so there is a short gap. Once the loop buffer is playing, the repeat itself is sample-accurate.
 - Scrubbing outside an active loop clears the loop.
 - One cue point per deck. Cue jumps there and pauses.
-- Tracks longer than 30 minutes are refused. Each loaded track is stored as 32-bit stereo 44.1 kHz CAF under Deck Mix in the Files app, roughly 20 MB per minute. Deleting that file out from under a loaded deck will break playback until you load it again.
+- Tracks longer than 30 minutes are refused. Each loaded track is stored as 32-bit stereo 44.1 kHz CAF under t0 in the Files app, roughly 20 MB per minute. Deleting that file out from under a loaded deck will break playback until you load it again.
 - The lock screen shows a single title line, not two full decks. The play/pause button on a headset or speaker pauses or resumes both decks that were running.
-- Page three is a placeholder.
 - A free Apple ID build expires after about 7 days and has to be run from Xcode again.
 
 ## What to try on the phone first
 
 This copy was checked with `swift test` on Linux. Xcode and the iOS SDK are not available here, so the app target, `AVAudioEngine`, the file picker, and background audio were not compiled or heard. On the phone, in this order:
 
-1. Install, trust the developer certificate, and confirm Deck Mix opens.
+1. Install, trust the developer certificate, and confirm t0 opens. The icon is a charcoal record on paper.
 2. Load one song on deck A and play it through the phone speaker.
 3. Load a second song on deck B. Move both volumes, the crossfader, and the master. Both songs should come out of the same speaker.
 4. If you have them, repeat on a Bluetooth speaker and on wired headphones.

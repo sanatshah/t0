@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		07F9C17AACCB30FD2AB165CA /* SoonScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B42C930D75B587BB5A34896 /* SoonScreen.swift */; };
 		1DAFC2CBB9CFA525A20373C5 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06813F054AF867B5402334E9 /* Theme.swift */; };
 		3CAFEACB39F1A2BEA38957A3 /* DecksScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A8937094C593B88DF60137A /* DecksScreen.swift */; };
 		4E4BF08283CEC196361F41BC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 473BFBA79C12181B94099273 /* Assets.xcassets */; };
@@ -26,9 +25,8 @@
 		06813F054AF867B5402334E9 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		0CB09A43D593CA23631F4DAE /* DeckState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckState.swift; sourceTree = "<group>"; };
 		28053F64CB9472AC22EB43B0 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
-		29FF420B3648CA917807636B /* DeckMix.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DeckMix.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		29FF420B3648CA917807636B /* t0.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = t0.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2A8937094C593B88DF60137A /* DecksScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecksScreen.swift; sourceTree = "<group>"; };
-		3B42C930D75B587BB5A34896 /* SoonScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoonScreen.swift; sourceTree = "<group>"; };
 		3DDA0E29D7DE17EF5AA0C77F /* DeckMixCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = DeckMixCore; path = Packages/DeckMixCore; sourceTree = SOURCE_ROOT; };
 		473BFBA79C12181B94099273 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		56493C56F028B354DD889EF5 /* MixerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixerScreen.swift; sourceTree = "<group>"; };
@@ -87,7 +85,6 @@
 				2A8937094C593B88DF60137A /* DecksScreen.swift */,
 				56493C56F028B354DD889EF5 /* MixerScreen.swift */,
 				28053F64CB9472AC22EB43B0 /* RootView.swift */,
-				3B42C930D75B587BB5A34896 /* SoonScreen.swift */,
 				06813F054AF867B5402334E9 /* Theme.swift */,
 				FD1F0CDEB63E68A8A27C6DBA /* WaveformView.swift */,
 			);
@@ -97,7 +94,7 @@
 		AFF46AE3C3F9B92E1BB8AB09 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				29FF420B3648CA917807636B /* DeckMix.app */,
+				29FF420B3648CA917807636B /* t0.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -138,8 +135,8 @@
 			packageProductDependencies = (
 				7291FB38463E8FE508000ED5 /* DeckMixCore */,
 			);
-			productName = DeckMix;
-			productReference = 29FF420B3648CA917807636B /* DeckMix.app */;
+			productName = t0;
+			productReference = 29FF420B3648CA917807636B /* t0.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -201,7 +198,6 @@
 				4EE4652AB0C7D22623D39C87 /* MixerModel.swift in Sources */,
 				9B69275B53FC2985D8918DFB /* MixerScreen.swift in Sources */,
 				AF4C61886F270E648606B8DE /* RootView.swift in Sources */,
-				07F9C17AACCB30FD2AB165CA /* SoonScreen.swift in Sources */,
 				1DAFC2CBB9CFA525A20373C5 /* Theme.swift in Sources */,
 				5062E69E601476BBB6473646 /* TrackLoader.swift in Sources */,
 				EA2796BBE80B46DAF6EC8444 /* WaveformView.swift in Sources */,
@@ -228,7 +224,7 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = personal.sunny.deckmix;
-				PRODUCT_NAME = DeckMix;
+				PRODUCT_NAME = t0;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_STRICT_CONCURRENCY = minimal;
@@ -377,7 +373,7 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = personal.sunny.deckmix;
-				PRODUCT_NAME = DeckMix;
+				PRODUCT_NAME = t0;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_STRICT_CONCURRENCY = minimal;
