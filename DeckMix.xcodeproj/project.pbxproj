@@ -1,0 +1,427 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		07F9C17AACCB30FD2AB165CA /* SoonScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B42C930D75B587BB5A34896 /* SoonScreen.swift */; };
+		1DAFC2CBB9CFA525A20373C5 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06813F054AF867B5402334E9 /* Theme.swift */; };
+		3CAFEACB39F1A2BEA38957A3 /* DecksScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A8937094C593B88DF60137A /* DecksScreen.swift */; };
+		4E4BF08283CEC196361F41BC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 473BFBA79C12181B94099273 /* Assets.xcassets */; };
+		4EE4652AB0C7D22623D39C87 /* MixerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8E613DF268DE16CA684ADC3 /* MixerModel.swift */; };
+		5062E69E601476BBB6473646 /* TrackLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5BEAFD984FEB2CAF410FCB4 /* TrackLoader.swift */; };
+		6801237A373E75F6A1F27495 /* DeckMixCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7291FB38463E8FE508000ED5 /* DeckMixCore */; };
+		9B69275B53FC2985D8918DFB /* MixerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56493C56F028B354DD889EF5 /* MixerScreen.swift */; };
+		AF4C61886F270E648606B8DE /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28053F64CB9472AC22EB43B0 /* RootView.swift */; };
+		C5AE2CD0E1237B96AE99F526 /* MixerEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8880F51648446DC7BE88515 /* MixerEngine.swift */; };
+		DEB7C90DB7628866987A90DC /* DeckState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CB09A43D593CA23631F4DAE /* DeckState.swift */; };
+		DF3600ADEB850C42B1FE048E /* DeckMixApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FD7C3CC6D702BBD02BA49B5 /* DeckMixApp.swift */; };
+		EA2796BBE80B46DAF6EC8444 /* WaveformView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD1F0CDEB63E68A8A27C6DBA /* WaveformView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		06813F054AF867B5402334E9 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		0CB09A43D593CA23631F4DAE /* DeckState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckState.swift; sourceTree = "<group>"; };
+		28053F64CB9472AC22EB43B0 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		29FF420B3648CA917807636B /* DeckMix.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DeckMix.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2A8937094C593B88DF60137A /* DecksScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecksScreen.swift; sourceTree = "<group>"; };
+		3B42C930D75B587BB5A34896 /* SoonScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoonScreen.swift; sourceTree = "<group>"; };
+		3DDA0E29D7DE17EF5AA0C77F /* DeckMixCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = DeckMixCore; path = Packages/DeckMixCore; sourceTree = SOURCE_ROOT; };
+		473BFBA79C12181B94099273 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		56493C56F028B354DD889EF5 /* MixerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixerScreen.swift; sourceTree = "<group>"; };
+		5FD7C3CC6D702BBD02BA49B5 /* DeckMixApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckMixApp.swift; sourceTree = "<group>"; };
+		A8880F51648446DC7BE88515 /* MixerEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixerEngine.swift; sourceTree = "<group>"; };
+		A8E613DF268DE16CA684ADC3 /* MixerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixerModel.swift; sourceTree = "<group>"; };
+		D5BEAFD984FEB2CAF410FCB4 /* TrackLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackLoader.swift; sourceTree = "<group>"; };
+		FD1F0CDEB63E68A8A27C6DBA /* WaveformView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		3ECF8C3AF25E115BD5C44690 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6801237A373E75F6A1F27495 /* DeckMixCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		7EC02E9C28E8D2FD0544AAD9 /* Audio */ = {
+			isa = PBXGroup;
+			children = (
+				A8880F51648446DC7BE88515 /* MixerEngine.swift */,
+				D5BEAFD984FEB2CAF410FCB4 /* TrackLoader.swift */,
+			);
+			path = Audio;
+			sourceTree = "<group>";
+		};
+		9F5C1E05EFC1D7796E018B6E /* App */ = {
+			isa = PBXGroup;
+			children = (
+				7EC02E9C28E8D2FD0544AAD9 /* Audio */,
+				CA259F77354BD7877E51030B /* Model */,
+				AB5339F58AB3BC588D6BAFBF /* Views */,
+				473BFBA79C12181B94099273 /* Assets.xcassets */,
+				5FD7C3CC6D702BBD02BA49B5 /* DeckMixApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		A225C94BC4B90081F4ADA1CA = {
+			isa = PBXGroup;
+			children = (
+				9F5C1E05EFC1D7796E018B6E /* App */,
+				BDDDFCABED8B6E5CAE1F4292 /* Packages */,
+				AFF46AE3C3F9B92E1BB8AB09 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AB5339F58AB3BC588D6BAFBF /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				2A8937094C593B88DF60137A /* DecksScreen.swift */,
+				56493C56F028B354DD889EF5 /* MixerScreen.swift */,
+				28053F64CB9472AC22EB43B0 /* RootView.swift */,
+				3B42C930D75B587BB5A34896 /* SoonScreen.swift */,
+				06813F054AF867B5402334E9 /* Theme.swift */,
+				FD1F0CDEB63E68A8A27C6DBA /* WaveformView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		AFF46AE3C3F9B92E1BB8AB09 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				29FF420B3648CA917807636B /* DeckMix.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		BDDDFCABED8B6E5CAE1F4292 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				3DDA0E29D7DE17EF5AA0C77F /* DeckMixCore */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		CA259F77354BD7877E51030B /* Model */ = {
+			isa = PBXGroup;
+			children = (
+				0CB09A43D593CA23631F4DAE /* DeckState.swift */,
+				A8E613DF268DE16CA684ADC3 /* MixerModel.swift */,
+			);
+			path = Model;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		6396FAA2DCE0CEABA4F0F4A5 /* DeckMix */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 25BFCDB29596C65949720191 /* Build configuration list for PBXNativeTarget "DeckMix" */;
+			buildPhases = (
+				5B227617FAEC2FA921D307F6 /* Sources */,
+				D860CCAC66058ED9B829E224 /* Resources */,
+				3ECF8C3AF25E115BD5C44690 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DeckMix;
+			packageProductDependencies = (
+				7291FB38463E8FE508000ED5 /* DeckMixCore */,
+			);
+			productName = DeckMix;
+			productReference = 29FF420B3648CA917807636B /* DeckMix.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F3D624A6AAD2FEB7A7829DF1 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					6396FAA2DCE0CEABA4F0F4A5 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 21FA2C70FB7C58EE72D2AD5B /* Build configuration list for PBXProject "DeckMix" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = A225C94BC4B90081F4ADA1CA;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				EDFAEAC51BBF26F80BAEAFCE /* XCLocalSwiftPackageReference "Packages/DeckMixCore" */,
+			);
+			productRefGroup = AFF46AE3C3F9B92E1BB8AB09 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6396FAA2DCE0CEABA4F0F4A5 /* DeckMix */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		D860CCAC66058ED9B829E224 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4E4BF08283CEC196361F41BC /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5B227617FAEC2FA921D307F6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DF3600ADEB850C42B1FE048E /* DeckMixApp.swift in Sources */,
+				DEB7C90DB7628866987A90DC /* DeckState.swift in Sources */,
+				3CAFEACB39F1A2BEA38957A3 /* DecksScreen.swift in Sources */,
+				C5AE2CD0E1237B96AE99F526 /* MixerEngine.swift in Sources */,
+				4EE4652AB0C7D22623D39C87 /* MixerModel.swift in Sources */,
+				9B69275B53FC2985D8918DFB /* MixerScreen.swift in Sources */,
+				AF4C61886F270E648606B8DE /* RootView.swift in Sources */,
+				07F9C17AACCB30FD2AB165CA /* SoonScreen.swift in Sources */,
+				1DAFC2CBB9CFA525A20373C5 /* Theme.swift in Sources */,
+				5062E69E601476BBB6473646 /* TrackLoader.swift in Sources */,
+				EA2796BBE80B46DAF6EC8444 /* WaveformView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		62DDFF45507AE25345B13B86 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = personal.sunny.deckmix;
+				PRODUCT_NAME = DeckMix;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		97FD21493F926198D22BABB9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		9ED44A0417323EE8F346E2F0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		FC5BB7E50B8D1B39E2616DBA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = personal.sunny.deckmix;
+				PRODUCT_NAME = DeckMix;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		21FA2C70FB7C58EE72D2AD5B /* Build configuration list for PBXProject "DeckMix" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				97FD21493F926198D22BABB9 /* Debug */,
+				9ED44A0417323EE8F346E2F0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		25BFCDB29596C65949720191 /* Build configuration list for PBXNativeTarget "DeckMix" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FC5BB7E50B8D1B39E2616DBA /* Debug */,
+				62DDFF45507AE25345B13B86 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		EDFAEAC51BBF26F80BAEAFCE /* XCLocalSwiftPackageReference "Packages/DeckMixCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/DeckMixCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7291FB38463E8FE508000ED5 /* DeckMixCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = DeckMixCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F3D624A6AAD2FEB7A7829DF1 /* Project object */;
+}
