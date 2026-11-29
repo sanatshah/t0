@@ -4,8 +4,9 @@ import Foundation
 import MediaPlayer
 import UIKit
 
-/// Two player nodes summed by one mixer node, then the engine's main output.
-/// Whatever route iOS is using — phone, wired, Bluetooth — is the only output.
+/// Each deck is player → time pitch → EQ → fader, then both faders sum
+/// into one mixer and the engine's main output. Whatever route iOS is using
+/// — phone, wired, Bluetooth — is the only output.
 final class MixerEngine {
     static let sampleRate: Double = 44_100
 
@@ -16,6 +17,11 @@ final class MixerEngine {
     /// so sync does not chipmunk the track. ±16% is well inside this unit's range.
     let pitchA = AVAudioUnitTimePitch()
     let pitchB = AVAudioUnitTimePitch()
+    /// Tone control sits before the deck fader, so a cut is not undone by the volume.
+    let eqA = AVAudioUnitEQ(numberOfBands: 3)
+    let eqB = AVAudioUnitEQ(numberOfBands: 3)
+    let faderA = AVAudioMixerNode()
+    let faderB = AVAudioMixerNode()
     let mix = AVAudioMixerNode()
 
     var onRemotePlay: (() -> Void)?
@@ -42,10 +48,16 @@ final class MixerEngine {
 
         pitchA.pitch = 0
         pitchB.pitch = 0
+        configure(eqA)
+        configure(eqB)
         engine.attach(playerA)
         engine.attach(playerB)
         engine.attach(pitchA)
         engine.attach(pitchB)
+        engine.attach(eqA)
+        engine.attach(eqB)
+        engine.attach(faderA)
+        engine.attach(faderB)
         engine.attach(mix)
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 2) else {
             throw EngineError.unexpectedFormat
@@ -171,9 +183,19 @@ final class MixerEngine {
     }
 
     func apply(_ gains: MixGains) {
-        playerA.volume = gains.deckA
-        playerB.volume = gains.deckB
+        playerA.volume = 1
+        playerB.volume = 1
+        faderA.outputVolume = gains.deckA
+        faderB.outputVolume = gains.deckB
         mix.outputVolume = gains.master
+    }
+
+    /// Shelf and mid gains in decibels, already in the −26…+6 range the knobs use.
+    func setEQ(_ deck: DeckID, low: Double, mid: Double, high: Double) {
+        let unit = eq(deck)
+        unit.bands[0].gain = Float(ChannelEQ.clamped(low))
+        unit.bands[1].gain = Float(ChannelEQ.clamped(mid))
+        unit.bands[2].gain = Float(ChannelEQ.clamped(high))
     }
 
     func updateNowPlaying(title: String, playing: Bool) {
@@ -186,11 +208,39 @@ final class MixerEngine {
 
     private func connect(_ format: AVAudioFormat) {
         engine.connect(playerA, to: pitchA, format: format)
-        engine.connect(pitchA, to: mix, fromBus: 0, toBus: 0, format: format)
+        engine.connect(pitchA, to: eqA, format: format)
+        engine.connect(eqA, to: faderA, format: format)
+        engine.connect(faderA, to: mix, fromBus: 0, toBus: 0, format: format)
         engine.connect(playerB, to: pitchB, format: format)
-        engine.connect(pitchB, to: mix, fromBus: 0, toBus: 1, format: format)
+        engine.connect(pitchB, to: eqB, format: format)
+        engine.connect(eqB, to: faderB, format: format)
+        engine.connect(faderB, to: mix, fromBus: 0, toBus: 1, format: format)
         engine.connect(mix, to: engine.mainMixerNode, format: format)
         connectedFormat = format
+        playerA.volume = 1
+        playerB.volume = 1
+    }
+
+    private func configure(_ eq: AVAudioUnitEQ) {
+        eq.globalGain = 0
+        let low = eq.bands[0]
+        low.filterType = .lowShelf
+        low.frequency = Float(EQBand.low.frequency)
+        low.gain = 0
+        low.bypass = false
+
+        let mid = eq.bands[1]
+        mid.filterType = .parametric
+        mid.frequency = Float(EQBand.mid.frequency)
+        mid.bandwidth = Float(EQBand.mid.bandwidth)
+        mid.gain = 0
+        mid.bypass = false
+
+        let high = eq.bands[2]
+        high.filterType = .highShelf
+        high.frequency = Float(EQBand.high.frequency)
+        high.gain = 0
+        high.bypass = false
     }
 
     private func adopt(_ format: AVAudioFormat) throws {
@@ -207,6 +257,10 @@ final class MixerEngine {
         engine.disconnectNodeOutput(playerB)
         engine.disconnectNodeOutput(pitchA)
         engine.disconnectNodeOutput(pitchB)
+        engine.disconnectNodeOutput(eqA)
+        engine.disconnectNodeOutput(eqB)
+        engine.disconnectNodeOutput(faderA)
+        engine.disconnectNodeOutput(faderB)
         engine.disconnectNodeOutput(mix)
         connect(format)
         engine.prepare()
@@ -264,6 +318,10 @@ final class MixerEngine {
 
     private func timePitch(_ deck: DeckID) -> AVAudioUnitTimePitch {
         deck == .a ? pitchA : pitchB
+    }
+
+    private func eq(_ deck: DeckID) -> AVAudioUnitEQ {
+        deck == .a ? eqA : eqB
     }
 
     private func playbackFile(_ deck: DeckID) -> AVAudioFile? {

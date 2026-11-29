@@ -24,6 +24,10 @@ struct DeckState {
     var playhead = 0
     var playStartedAt = Date.distantPast
     var volume = 0.85
+    /// Decibels. 0 is flat. The knobs run from a deep cut up to a small boost.
+    var lowGain = ChannelEQ.unityGainDB
+    var midGain = ChannelEQ.unityGainDB
+    var highGain = ChannelEQ.unityGainDB
     var activeLoopBeats: Int?
     var loop: SampleRange?
     var cueFrame: Int?
@@ -52,6 +56,14 @@ struct DeckState {
     var heardBPMText: String {
         guard let effectiveBPM else { return "—" }
         return Self.formatBPM(effectiveBPM)
+    }
+
+    func gain(_ band: EQBand) -> Double {
+        switch band {
+        case .low: return lowGain
+        case .mid: return midGain
+        case .high: return highGain
+        }
     }
 
     static func formatBPM(_ bpm: Double) -> String {

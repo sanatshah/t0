@@ -6,21 +6,18 @@ struct MixerScreen: View {
 
     var body: some View {
         GeometryReader { geo in
-            let faderHeight = faderHeight(in: geo.size.height)
-            let waveformHeight = waveformHeight(in: geo.size.height, faderHeight: faderHeight)
-            VStack(spacing: 8) {
-                waveformCard(.a, height: waveformHeight)
-                tempoRow(.a)
-                waveformCard(.b, height: waveformHeight)
-                tempoRow(.b)
-                HStack(alignment: .top, spacing: 16) {
-                    volumeColumn(.a, faderHeight: faderHeight)
-                    volumeColumn(.b, faderHeight: faderHeight)
+            let compact = geo.size.height < 700
+            let knob: CGFloat = compact ? 48 : 58
+            let fader: CGFloat = compact ? 112 : 150
+            VStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
+                    strip(.a, knob: knob, fader: fader)
+                    strip(.b, knob: knob, fader: fader)
                 }
                 crossfader
                 master
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.top, 2)
             .padding(.bottom, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -28,88 +25,28 @@ struct MixerScreen: View {
         .paperScreen()
     }
 
-    private func faderHeight(in height: CGFloat) -> CGFloat {
-        min(156, max(96, height * 0.20))
-    }
-
-    private func waveformHeight(in height: CGFloat, faderHeight: CGFloat) -> CGFloat {
-        let chrome = faderHeight + 300
-        return min(118, max(58, (height - chrome) / 2))
-    }
-
-    private func waveformCard(_ id: DeckID, height: CGFloat) -> some View {
+    private func strip(_ id: DeckID, knob: CGFloat, fader: CGFloat) -> some View {
         let deck = model.state(id)
-        return ZStack {
-            WaveformView(
-                waveform: deck.waveform,
-                playhead: fraction(deck.playhead, of: deck.frameCount),
-                loop: loopFraction(deck),
-                cue: deck.cueFrame.map { fraction($0, of: deck.frameCount) },
-                beatGrid: deck.beatGrid,
-                frameCount: deck.frameCount,
-                onScrub: deck.hasTrack ? { model.scrub(id, fraction: $0) } : nil
-            )
-            if !deck.hasTrack {
-                Text("Load a track on Decks")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-            } else if deck.isAnalyzing {
-                Text("Reading a new track…")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.muted)
-            }
-        }
-        .frame(height: height)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .paperCard(radius: 16)
-    }
-
-    private func tempoRow(_ id: DeckID) -> some View {
-        let deck = model.state(id)
-        let enabled = model.canSync(id)
-        let title = model.syncNote(id) ?? "Sync"
-        return HStack(alignment: .center, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        return VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(id.letter)
-                    .font(Theme.display(32))
+                    .font(Theme.display(22))
                     .foregroundStyle(Theme.ink)
                 Text(deck.hasTrack ? deck.heardBPMText : "—")
-                    .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Theme.ink)
-                Text("BPM")
-                    .paperLabel()
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 8)
-            Button {
-                model.sync(id)
-            } label: {
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .tracking(1.4)
-                    .textCase(.uppercase)
-                    .frame(minWidth: 72)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 12)
-                    .foregroundStyle(enabled ? Theme.ink : Theme.faint)
-                    .background(Theme.card, in: Capsule())
-                    .shadow(color: enabled ? Theme.shadow : .clear, radius: 6, y: 2)
-            }
-            .buttonStyle(.plain)
-            .disabled(!enabled)
-            .accessibilityLabel("Sync \(id.name)")
-            .accessibilityHint("Match tempo and line up beats with deck \(id.other.letter)")
-        }
-        .padding(.horizontal, 2)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-    }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(id.letter) \(deck.hasTrack ? deck.heardBPMText : "no tempo")")
 
-    private func volumeColumn(_ id: DeckID, faderHeight: CGFloat) -> some View {
-        let deck = model.state(id)
-        return VStack(spacing: 8) {
-            Text("Volume \(id.letter)")
-                .paperLabel()
+            eqKnob(id, band: .high, title: "Hi", diameter: knob)
+            eqKnob(id, band: .mid, title: "Mid", diameter: knob)
+            eqKnob(id, band: .low, title: "Low", diameter: knob)
+
+            Text("Volume")
+                .paperLabel(size: 10)
+                .padding(.top, 2)
             VerticalFader(
                 value: Binding(
                     get: { model.state(id).volume },
@@ -117,40 +54,25 @@ struct MixerScreen: View {
                 ),
                 label: "\(id.name) volume"
             )
-            .frame(height: faderHeight)
-            VStack(spacing: 6) {
-                Text("Loop")
-                    .paperLabel()
-                HStack(spacing: 6) {
-                    ForEach([4, 8, 16], id: \.self) { beats in
-                        loopButton(id, beats: beats, isOn: deck.activeLoopBeats == beats, enabled: deck.hasTrack)
-                    }
-                }
-            }
+            .frame(height: fader)
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .paperCard(radius: 18)
     }
 
-    private func loopButton(_ id: DeckID, beats: Int, isOn: Bool, enabled: Bool) -> some View {
-        Button {
-            Haptics.tap()
-            model.setLoop(id, beats: beats)
-        } label: {
-            Text("\(beats)")
-                .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                .frame(maxWidth: .infinity)
-                .frame(height: 34)
-                .foregroundStyle(isOn ? Color.white : Theme.ink)
-                .background(
-                    isOn ? Theme.accent : Theme.card,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-                .shadow(color: isOn ? .clear : Theme.shadow, radius: 5, y: 2)
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.4)
-        .accessibilityLabel("\(beats) beat loop")
-        .accessibilityAddTraits(isOn ? .isSelected : [])
+    private func eqKnob(_ id: DeckID, band: EQBand, title: String, diameter: CGFloat) -> some View {
+        EQKnob(
+            position: Binding(
+                get: { ChannelEQ.position(forGain: model.state(id).gain(band)) },
+                set: { model.setEQ(id, band: band, gain: ChannelEQ.gain(forPosition: $0)) }
+            ),
+            title: title,
+            diameter: diameter,
+            accessibilityName: "\(id.name) \(title)",
+            onReset: { model.resetEQ(id, band: band) }
+        )
     }
 
     private var crossfader: some View {
@@ -181,18 +103,70 @@ struct MixerScreen: View {
         }
         .padding(.horizontal, 4)
     }
+}
 
-    private func fraction(_ frame: Int, of total: Int) -> Double {
-        guard total > 0 else { return 0 }
-        return min(1, max(0, Double(frame) / Double(total)))
+struct EQKnob: View {
+    @Binding var position: Double
+    var title: String
+    var diameter: CGFloat
+    var accessibilityName: String
+    var onReset: () -> Void
+
+    @State private var dragOrigin: Double?
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Text(title)
+                .paperLabel(size: 10)
+            ZStack {
+                Circle()
+                    .fill(Theme.ink)
+                    .shadow(color: Color.black.opacity(0.16), radius: 3, y: 1)
+                Capsule()
+                    .fill(Theme.paper)
+                    .frame(width: 2, height: diameter * 0.28)
+                    .offset(y: -diameter * 0.16)
+                    .rotationEffect(.degrees((position - 0.5) * 270))
+            }
+            .frame(width: diameter, height: diameter)
+            .contentShape(Circle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { value in
+                        if dragOrigin == nil { dragOrigin = position }
+                        let next = (dragOrigin ?? position) - Double(value.translation.height) / 120
+                        position = min(1, max(0, next))
+                    }
+                    .onEnded { _ in dragOrigin = nil }
+            )
+            .simultaneousGesture(
+                TapGesture(count: 2).onEnded {
+                    dragOrigin = nil
+                    onReset()
+                    Haptics.tap()
+                }
+            )
+        }
+        .accessibilityElement()
+        .accessibilityLabel(accessibilityName)
+        .accessibilityValue(decibelValue)
+        .accessibilityHint("Double tap to reset to zero decibels")
+        .accessibilityAdjustableAction { direction in
+            let gain = ChannelEQ.gain(forPosition: position)
+            switch direction {
+            case .increment:
+                position = ChannelEQ.position(forGain: gain + 1)
+            case .decrement:
+                position = ChannelEQ.position(forGain: gain - 1)
+            default:
+                break
+            }
+        }
     }
 
-    private func loopFraction(_ deck: DeckState) -> (start: Double, end: Double)? {
-        guard let loop = deck.loop, deck.frameCount > 1 else { return nil }
-        return (
-            Double(loop.startFrame) / Double(deck.frameCount),
-            Double(loop.endFrame) / Double(deck.frameCount)
-        )
+    private var decibelValue: String {
+        let rounded = Int(ChannelEQ.gain(forPosition: position).rounded())
+        return "\(rounded) decibels"
     }
 }
 

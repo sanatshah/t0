@@ -1,26 +1,22 @@
 import DeckMixCore
 import SwiftUI
 
-struct DecksScreen: View {
+/// One deck's transport. Mix and the other deck are the neighboring pages.
+struct DeckScreen: View {
     @ObservedObject var model: MixerModel
+    var deckID: DeckID
 
-    private var deckID: DeckID { model.selectedDeck }
     private var deck: DeckState { model.state(deckID) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                selector
+                Text(deckID.letter)
+                    .font(Theme.display(34))
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityAddTraits(.isHeader)
                 titleBlock
-                tempoBlock
-                gridBlock
-                if let hint = deck.tapHint {
-                    Text(hint)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Theme.muted)
-                }
                 waveform
-                cueRow
                 Button {
                     Haptics.tap(.medium)
                     model.togglePlay(deckID)
@@ -32,12 +28,13 @@ struct DecksScreen: View {
                 .accessibilityLabel(deck.isPlaying ? "Pause \(deckID.name)" : "Play \(deckID.name)")
 
                 Button {
+                    model.selectedDeck = deckID
                     model.showImporter = true
                 } label: {
                     if deck.isAnalyzing {
                         HStack(spacing: 10) {
                             ProgressView().tint(Theme.ink)
-                            Text("Reading \(deckID.name)…")
+                            Text("Reading \(deckID.letter)…")
                         }
                     } else {
                         Text("Load into \(deckID.letter)")
@@ -45,35 +42,23 @@ struct DecksScreen: View {
                 }
                 .buttonStyle(FillButtonStyle(fill: Theme.card, foreground: Theme.ink))
                 .disabled(deck.isAnalyzing)
+
+                cueRow
+                tempoBlock
+                gridBlock
+                if let hint = deck.tapHint {
+                    Text(hint)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                }
+                syncRow
+                loopRow
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 28)
         }
         .scrollBounceBehavior(.basedOnSize)
         .paperScreen()
-    }
-
-    private var selector: some View {
-        HStack(spacing: 8) {
-            ForEach(DeckID.allCases) { id in
-                let selected = model.selectedDeck == id
-                Button {
-                    model.selectedDeck = id
-                } label: {
-                    Text(id.name)
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .foregroundStyle(selected ? Theme.paper : Theme.ink)
-                        .background(
-                            selected ? Theme.ink : Theme.card,
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        )
-                        .shadow(color: selected ? .clear : Theme.shadow, radius: 6, y: 2)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
     }
 
     private var titleBlock: some View {
@@ -145,6 +130,61 @@ struct DecksScreen: View {
                 gridButton("+1", caption: "beat") { model.nudgeGrid(deckID, beats: 1) }
             }
         }
+    }
+
+    private var syncRow: some View {
+        let enabled = model.canSync(deckID)
+        let title = model.syncNote(deckID) ?? "Sync"
+        return Button {
+            model.sync(deckID)
+        } label: {
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .tracking(1.3)
+                .textCase(.uppercase)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .foregroundStyle(enabled ? Theme.ink : Theme.faint)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: enabled ? Theme.shadow : .clear, radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel("Sync \(deckID.name)")
+        .accessibilityHint("Match tempo and line up beats with deck \(deckID.other.letter)")
+    }
+
+    private var loopRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Loop")
+                .paperLabel()
+            HStack(spacing: 8) {
+                ForEach([4, 8, 16], id: \.self) { beats in
+                    loopButton(beats: beats, isOn: deck.activeLoopBeats == beats)
+                }
+            }
+        }
+    }
+
+    private func loopButton(beats: Int, isOn: Bool) -> some View {
+        Button {
+            Haptics.tap()
+            model.setLoop(deckID, beats: beats)
+        } label: {
+            Text("\(beats)")
+                .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(isOn ? Color.white : Theme.ink)
+                .background(
+                    isOn ? Theme.accent : Theme.card,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .shadow(color: isOn ? .clear : Theme.shadow, radius: 5, y: 2)
+        }
+        .buttonStyle(.plain)
+        .disabled(!deck.hasTrack)
+        .opacity(deck.hasTrack ? 1 : 0.4)
+        .accessibilityLabel("\(beats) beat loop")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private var waveform: some View {

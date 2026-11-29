@@ -38,6 +38,8 @@ final class MixerModel: ObservableObject {
             engine.onInterruptionEnded = { [weak self] in self?.interruptionEnded(shouldResume: $0) }
             audio = engine
             pushGains()
+            pushEQ(.a)
+            pushEQ(.b)
         } catch {
             errorMessage = "Audio didn't start. Force-quit t0 and open it again."
         }
@@ -215,6 +217,22 @@ final class MixerModel: ObservableObject {
         guard let cue = state(id).cueFrame else { return }
         update(id) { $0.isPlaying = false }
         seek(id, toFrame: cue)
+    }
+
+    func setEQ(_ id: DeckID, band: EQBand, gain: Double) {
+        let clamped = ChannelEQ.clamped(gain)
+        update(id) { deck in
+            switch band {
+            case .low: deck.lowGain = clamped
+            case .mid: deck.midGain = clamped
+            case .high: deck.highGain = clamped
+            }
+        }
+        pushEQ(id)
+    }
+
+    func resetEQ(_ id: DeckID, band: EQBand) {
+        setEQ(id, band: band, gain: ChannelEQ.unityGainDB)
     }
 
     func setVolume(_ id: DeckID, _ value: Double) {
@@ -524,6 +542,11 @@ final class MixerModel: ObservableObject {
             title = playing.map { "\($0.letter) · \(state($0).title)" }.joined(separator: "  ")
         }
         audio?.updateNowPlaying(title: title, playing: !playing.isEmpty)
+    }
+
+    private func pushEQ(_ id: DeckID) {
+        let deck = state(id)
+        audio?.setEQ(id, low: deck.lowGain, mid: deck.midGain, high: deck.highGain)
     }
 
     private func pushGains() {
