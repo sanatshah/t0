@@ -10,8 +10,10 @@ final class MixerModel: ObservableObject {
     @Published var selectedDeck: DeckID = .a
     @Published var showImporter = false
     @Published var errorMessage: String?
+    @Published private(set) var syncNotes: [DeckID: String] = [:]
 
     private var audio: MixerEngine?
+    private var syncNoteTokens: [DeckID: UUID] = [:]
     private var timer: Timer?
     private var didStart = false
     private var queued: [DeckID: Bool] = [:]
@@ -230,6 +232,85 @@ final class MixerModel: ObservableObject {
         pushGains()
     }
 
+    /// Both decks need a track and a tempo. Out-of-range tempos stay tappable
+    /// so the button can say why it refused.
+    func canSync(_ id: DeckID) -> Bool {
+        let follower = state(id)
+        let leader = state(id.other)
+        guard follower.hasTrack, leader.hasTrack else { return false }
+        guard !follower.isAnalyzing, !leader.isAnalyzing else { return false }
+        guard let followerGrid = follower.beatGrid, followerGrid.bpm > 0 else { return false }
+        guard let leaderGrid = leader.beatGrid, leaderGrid.bpm > 0 else { return false }
+        return true
+    }
+
+    func syncNote(_ id: DeckID) -> String? {
+        syncNotes[id]
+    }
+
+    /// Match this deck's effective tempo to the other deck, then nudge so downbeats line up.
+    /// The rate replaces any previous rate; it is not stacked on top of it.
+    /// A match past ±16%, including after picking the nearest half or double, changes nothing.
+    func sync(_ id: DeckID) {
+        guard canSync(id) else { return }
+        var follower = state(id)
+        let leader = state(id.other)
+        guard let followerGrid = follower.beatGrid, let leaderGrid = leader.beatGrid else { return }
+
+        capturePlayhead(id, into: &follower)
+        var leaderFrame = leader.playhead
+        if leader.isPlaying, let live = audio?.playhead(id.other) {
+            leaderFrame = live
+        }
+        write(follower, to: id)
+
+        let target = leaderGrid.bpm * leader.playbackRate
+        switch TempoSync.plan(sourceBPM: followerGrid.bpm, targetEffectiveBPM: target) {
+        case .unavailable:
+            return
+        case .outOfRange:
+            Haptics.warn()
+            showSyncNote(id, "Too far")
+        case .match(let match):
+            clearSyncNote(id)
+            let nearest = PhaseSync.alignedFrame(
+                follower: SyncDeck(
+                    frame: follower.playhead,
+                    bpm: followerGrid.bpm,
+                    firstDownbeatFrame: followerGrid.firstDownbeatFrame,
+                    sampleRate: followerGrid.sampleRate,
+                    rate: match.rate
+                ),
+                leader: SyncDeck(
+                    frame: leaderFrame,
+                    bpm: leaderGrid.bpm,
+                    firstDownbeatFrame: leaderGrid.firstDownbeatFrame,
+                    sampleRate: leaderGrid.sampleRate,
+                    rate: leader.playbackRate
+                ),
+                leaderBeatsPerFollowerBeat: match.leaderBeatsPerFollowerBeat,
+                fileLength: follower.frameCount
+            )
+            let aligned = PhaseSync.closestEquivalent(
+                to: nearest,
+                inside: follower.loop,
+                near: follower.playhead,
+                framesPerBeat: followerGrid.framesPerBeat
+            )
+            update(id) { $0.playbackRate = match.rate }
+            do {
+                try requireEngine().setPlaybackRate(id, rate: match.rate)
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+            if aligned != follower.playhead {
+                seek(id, toFrame: aligned)
+            }
+            Haptics.tap(.medium)
+        }
+    }
+
     private func finishImport(_ result: Result<TrackLoader.LoadedTrack, Error>, into id: DeckID, token: UUID) {
         guard loadTokens[id] == token else {
             if case .success(let loaded) = result {
@@ -268,6 +349,9 @@ final class MixerModel: ObservableObject {
             deck.cueFrame = nil
             deck.tap = TapTempo()
             deck.playStartedAt = .distantPast
+            deck.playbackRate = 1
+            clearSyncNote(id)
+            audio?.setPlaybackRate(id, rate: 1)
             if let detection = loaded.detection {
                 deck.beatGrid = BeatGrid(
                     bpm: detection.bpm,
@@ -319,7 +403,8 @@ final class MixerModel: ObservableObject {
             deck: id,
             frame: deck.playhead,
             loop: deck.loop,
-            playing: playing
+            playing: playing,
+            rate: deck.playbackRate
         )
         queued[id] = true
     }
@@ -449,6 +534,26 @@ final class MixerModel: ObservableObject {
             master: master
         )
         audio?.apply(gains)
+    }
+
+    private func showSyncNote(_ id: DeckID, _ text: String) {
+        let token = UUID()
+        syncNoteTokens[id] = token
+        var notes = syncNotes
+        notes[id] = text
+        syncNotes = notes
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+            guard let self, self.syncNoteTokens[id] == token else { return }
+            self.clearSyncNote(id)
+        }
+    }
+
+    private func clearSyncNote(_ id: DeckID) {
+        syncNoteTokens[id] = nil
+        guard syncNotes[id] != nil else { return }
+        var notes = syncNotes
+        notes[id] = nil
+        syncNotes = notes
     }
 
     private func requireEngine() throws -> MixerEngine {

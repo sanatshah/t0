@@ -12,6 +12,10 @@ final class MixerEngine {
     let engine = AVAudioEngine()
     let playerA = AVAudioPlayerNode()
     let playerB = AVAudioPlayerNode()
+    /// Time stretch after each player. `rate` changes tempo; `pitch` stays at 0
+    /// so sync does not chipmunk the track. ±16% is well inside this unit's range.
+    let pitchA = AVAudioUnitTimePitch()
+    let pitchB = AVAudioUnitTimePitch()
     let mix = AVAudioMixerNode()
 
     var onRemotePlay: (() -> Void)?
@@ -36,8 +40,12 @@ final class MixerEngine {
         try? session.setPreferredIOBufferDuration(0.005)
         try session.setActive(true)
 
+        pitchA.pitch = 0
+        pitchB.pitch = 0
         engine.attach(playerA)
         engine.attach(playerB)
+        engine.attach(pitchA)
+        engine.attach(pitchB)
         engine.attach(mix)
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 2) else {
             throw EngineError.unexpectedFormat
@@ -80,11 +88,23 @@ final class MixerEngine {
         setSchedule([], for: deck)
     }
 
+    /// Playback rate for one deck. 1 is original speed. Pitch is forced back to 0
+    /// so a tempo change does not also transpose the track.
+    func setPlaybackRate(_ deck: DeckID, rate: Double) {
+        let unit = timePitch(deck)
+        let clamped = min(32, max(1.0 / 32.0, rate))
+        unit.pitch = 0
+        unit.rate = Float(clamped)
+    }
+
     /// Stop, queue the schedule, and optionally start. Calling this is what
     /// makes a seek or a new loop audible. The looping piece is one buffer
     /// built by `LoopBufferPlan` and scheduled with `.loops`, so once it is
     /// playing the wrap is the node repeating samples, not a timer.
-    func setTransport(deck: DeckID, frame: Int, loop: SampleRange?, playing: Bool) throws {
+    /// The loop is still a whole number of source beats; `rate` only changes
+    /// how fast those samples are pulled through the time-pitch unit.
+    func setTransport(deck: DeckID, frame: Int, loop: SampleRange?, playing: Bool, rate: Double) throws {
+        setPlaybackRate(deck, rate: rate)
         guard let file = playbackFile(deck), let reader = readerFile(deck) else { return }
         let length = storedLength(deck)
         guard length > 0 else { return }
@@ -133,7 +153,11 @@ final class MixerEngine {
         node(deck).isPlaying
     }
 
-    /// Frames rendered since `setTransport`, mapped back onto the source file.
+    /// Source frame the player has reached since `setTransport`.
+    ///
+    /// `sampleTime` counts frames the player has rendered. The time-pitch unit
+    /// pulls those frames faster or slower when `rate` isn't 1, so this stays a
+    /// position in the file and is not scaled again here.
     func playhead(_ deck: DeckID) -> Int? {
         let schedule = schedule(for: deck)
         guard !schedule.isEmpty else { return nil }
@@ -161,8 +185,10 @@ final class MixerEngine {
     }
 
     private func connect(_ format: AVAudioFormat) {
-        engine.connect(playerA, to: mix, fromBus: 0, toBus: 0, format: format)
-        engine.connect(playerB, to: mix, fromBus: 0, toBus: 1, format: format)
+        engine.connect(playerA, to: pitchA, format: format)
+        engine.connect(pitchA, to: mix, fromBus: 0, toBus: 0, format: format)
+        engine.connect(playerB, to: pitchB, format: format)
+        engine.connect(pitchB, to: mix, fromBus: 0, toBus: 1, format: format)
         engine.connect(mix, to: engine.mainMixerNode, format: format)
         connectedFormat = format
     }
@@ -179,6 +205,8 @@ final class MixerEngine {
         engine.stop()
         engine.disconnectNodeOutput(playerA)
         engine.disconnectNodeOutput(playerB)
+        engine.disconnectNodeOutput(pitchA)
+        engine.disconnectNodeOutput(pitchB)
         engine.disconnectNodeOutput(mix)
         connect(format)
         engine.prepare()
@@ -232,6 +260,10 @@ final class MixerEngine {
 
     private func node(_ deck: DeckID) -> AVAudioPlayerNode {
         deck == .a ? playerA : playerB
+    }
+
+    private func timePitch(_ deck: DeckID) -> AVAudioUnitTimePitch {
+        deck == .a ? pitchA : pitchB
     }
 
     private func playbackFile(_ deck: DeckID) -> AVAudioFile? {

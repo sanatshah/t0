@@ -8,6 +8,7 @@ enum DeckID: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var letter: String { self == .a ? "A" : "B" }
     var name: String { self == .a ? "Deck A" : "Deck B" }
+    var other: DeckID { self == .a ? .b : .a }
 }
 
 struct DeckState {
@@ -28,8 +29,16 @@ struct DeckState {
     var cueFrame: Int?
     var tap = TapTempo()
     var tapHint: String?
+    /// 1 plays the file at its original speed. Sync writes this; nudging the grid does not.
+    var playbackRate = 1.0
 
     var hasTrack: Bool { frameCount > 0 && fileURL != nil }
+
+    /// Tempo the deck is actually playing: grid BPM times `playbackRate`.
+    var effectiveBPM: Double? {
+        guard let beatGrid, beatGrid.bpm > 0, playbackRate > 0 else { return nil }
+        return beatGrid.bpm * playbackRate
+    }
 
     var bpmText: String {
         guard let beatGrid else { return "—" }
@@ -38,5 +47,19 @@ struct DeckState {
             return digits + "?"
         }
         return digits
+    }
+
+    var heardBPMText: String {
+        guard let effectiveBPM else { return "—" }
+        return Self.formatBPM(effectiveBPM)
+    }
+
+    static func formatBPM(_ bpm: Double) -> String {
+        guard bpm.isFinite else { return "—" }
+        let nearest = bpm.rounded()
+        if abs(bpm - nearest) < 0.05 {
+            return String(Int(nearest))
+        }
+        return String(format: "%.1f", bpm)
     }
 }
