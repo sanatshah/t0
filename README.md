@@ -29,17 +29,19 @@ A free Personal Team profile lasts about 7 days. When the icon no longer opens, 
 
 The screens use a light paper layout: warm off-white, cream cards, charcoal type, and one burnt-orange accent. The phone is kept in light appearance.
 
-Swipe sideways between three pages, or tap **Mix**, **A**, and **B** at the top. Three dots at the bottom mark the page. Mix is the page that opens.
+Swipe sideways between four pages, or tap **Mix**, **A**, **B**, and **FX** at the top. Four dots at the bottom mark the page. Mix is the page that opens.
 
 **A and B.** Each deck has its own page. Tap **Load into A** (or B) and choose an mp3, m4a, wav, or aiff from Files. The app copies it to a 44.1 kHz file in t0’s Documents folder (about 20 MB per minute) and looks for a tempo and the first beat. Then use **Play**, drag the waveform to scrub, and **4 / 8 / 16** for a beat loop (tap the same number again to turn it off). The BPM is read-only. **Master** marks the tempo reference. The first deck you play is the master, until you tap **Master** on the other one. If the master stops and the other deck is still playing, that deck takes over. **Sync** on the other deck locks its speed and its beats to the master, and stays locked through a seek or a new loop. If the tempos are more than about 16% apart, after half time and double time, it says **Too far** and does not lock.
 
-**Mix.** Two channel strips. Each one shows a small tempo and an orange dot while that deck is playing (it flashes on the beat), then **Hi**, **Mid**, and **Low** knobs, then a volume fader. Drag a knob up or down. Double-tap it to put that band back to flat. Under the strips are the crossfader and a small master volume. The crossfader is equal-power, so the middle is not a hole. Let go near the center and it settles there. A light orange band on a deck's waveform is the loop.
+**Mix.** Two channel strips. Each one shows a small tempo and an orange dot while that deck is playing (it flashes on the beat), then **Hi**, **Mid**, and **Low** knobs, a volume fader, and **Echo** / **Delay** sends. Either send, or both, can be on. Turning a send off lets the repeats finish instead of cutting them. Under the strips are horizontal Echo and Delay sliders (how much of the effect comes back; the dry channel stays up), then the crossfader and a small master volume. The crossfader is equal-power, so the middle is not a hole. Let go near the center and it settles there. A light orange band on a deck's waveform is the loop.
+
+**FX.** Echo is a damped, longer repeat. Delay is a clean one. Each has a beat length (1/4, 1/2, 3/4, 1) and a feedback slider. Both follow the master deck's tempo, or 120 if that deck has no beat.
 
 Audio keeps going when the screen locks or you leave the app, as long as a deck is actually playing. The silent switch does not mute it. Pause both decks and iOS is free to suspend the app. A phone call, or unplugging headphones, pauses playback.
 
 ## Tests
 
-The tempo detector, beat-grid anchor, loop lengths, waveform peaks, crossfader curve, tap tempo, master/slave sync, EQ knob mapping, and the sample schedule live in `Packages/DeckMixCore`. They do not use AVFoundation, so they run without a phone:
+The tempo detector, beat-grid anchor, loop lengths, waveform peaks, crossfader curve, tap tempo, master/slave sync, EQ knob mapping, effect timing, and the sample schedule live in `Packages/DeckMixCore`. They do not use AVFoundation, so they run without a phone:
 
 ```bash
 cd Packages/DeckMixCore
@@ -57,6 +59,7 @@ On a Mac, use the `swift` that comes with Xcode (`xcode-select` pointed at Xcode
 - Loops of 4, 8, or 16 beats. The loop starts on the beat the playhead is already in, the length is a whole number of samples, and the player repeats one buffer with `AVAudioPlayerNode`’s loop option so the wrap is not driven by a timer.
 - Overview waveforms from min/max peaks computed while the file is read, with a playhead, the loop, and beat ticks.
 - Per-deck three-band EQ, from about −26 dB to +6 dB, with flat in the middle of the knob. Volume fader, equal-power crossfader, master volume. The EQ is before the fader.
+- Post-fader echo and delay sends. Echo is a damped `AVAudioUnitDelay`. Delay is a cleaner one. Both are beat-synced to the master tempo. The dry path stays up; the Mix sliders are the wet returns. Sends are gates, so tails ring out.
 - Master/slave sync. One deck is the tempo master. Sync on the other deck sets `AVAudioUnitTimePitch` so its effective tempo matches, or the nearest half or double, within ±16%, and moves the playhead so the beats line up. The lock stays on and re-aligns after a seek or a new loop. Pitch stays put. Loops stay a whole number of beats on the source grid.
 - Playback audio session so sound continues with the screen locked and in the background. Headphone unplug and audio interruptions pause the decks. Bluetooth play/pause pauses or resumes whatever was playing.
 

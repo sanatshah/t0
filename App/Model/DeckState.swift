@@ -28,6 +28,9 @@ struct DeckState {
     var lowGain = ChannelEQ.unityGainDB
     var midGain = ChannelEQ.unityGainDB
     var highGain = ChannelEQ.unityGainDB
+    /// Post-fader sends. Off stops new audio into the effect; it does not clear the tail.
+    var echoSend = false
+    var delaySend = false
     var activeLoopBeats: Int?
     var loop: SampleRange?
     var cueFrame: Int?

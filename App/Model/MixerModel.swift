@@ -15,6 +15,12 @@ final class MixerModel: ObservableObject {
     @Published private(set) var tempoMaster: DeckID = .a
     /// The deck whose rate and phase stay locked to `tempoMaster`. Never the master itself.
     @Published private(set) var syncLocked: DeckID?
+    @Published var echoWet = 0.45
+    @Published var delayWet = 0.45
+    @Published var echoFeedback = 0.7
+    @Published var delayFeedback = 0.35
+    @Published var echoDivision: BeatFraction = .half
+    @Published var delayDivision: BeatFraction = .quarter
 
     private var audio: MixerEngine?
     private var masterPinned = false
@@ -27,6 +33,8 @@ final class MixerModel: ObservableObject {
     private var pausedByRemote: [DeckID] = []
     private var resumeAfterInterruption: [DeckID] = []
     private var transportLock = false
+    private var lastEchoTime = -1.0
+    private var lastDelayTime = -1.0
 
     func state(_ id: DeckID) -> DeckState {
         id == .a ? deckA : deckB
@@ -46,6 +54,9 @@ final class MixerModel: ObservableObject {
             pushGains()
             pushEQ(.a)
             pushEQ(.b)
+            pushSends()
+            pushEffectLevels()
+            pushEffectClock(force: true)
         } catch {
             errorMessage = "Audio didn't start. Force-quit t0 and open it again."
         }
@@ -208,6 +219,46 @@ final class MixerModel: ObservableObject {
         setEQ(id, band: band, gain: ChannelEQ.unityGainDB)
     }
 
+    func setEchoSend(_ id: DeckID, _ enabled: Bool) {
+        update(id) { $0.echoSend = enabled }
+        audio?.setEchoSend(id, enabled: enabled)
+    }
+
+    func setDelaySend(_ id: DeckID, _ enabled: Bool) {
+        update(id) { $0.delaySend = enabled }
+        audio?.setDelaySend(id, enabled: enabled)
+    }
+
+    func setEchoWet(_ value: Double) {
+        echoWet = EffectTiming.wet(value)
+        audio?.setEchoWet(echoWet)
+    }
+
+    func setDelayWet(_ value: Double) {
+        delayWet = EffectTiming.wet(value)
+        audio?.setDelayWet(delayWet)
+    }
+
+    func setEchoFeedback(_ value: Double) {
+        echoFeedback = EffectTiming.feedback(value)
+        audio?.setEchoFeedback(echoFeedback)
+    }
+
+    func setDelayFeedback(_ value: Double) {
+        delayFeedback = EffectTiming.feedback(value)
+        audio?.setDelayFeedback(delayFeedback)
+    }
+
+    func setEchoDivision(_ division: BeatFraction) {
+        echoDivision = division
+        pushEffectClock(force: true)
+    }
+
+    func setDelayDivision(_ division: BeatFraction) {
+        delayDivision = division
+        pushEffectClock(force: true)
+    }
+
     func setVolume(_ id: DeckID, _ value: Double) {
         update(id) { $0.volume = min(1, max(0, value)) }
         pushGains()
@@ -356,6 +407,7 @@ final class MixerModel: ObservableObject {
             }
             write(deck, to: id)
         }
+        pushEffectClock(force: false)
     }
 
     private func transport(_ id: DeckID, playing: Bool) throws {
@@ -530,6 +582,45 @@ final class MixerModel: ObservableObject {
             title = playing.map { "\($0.letter) · \(state($0).title)" }.joined(separator: "  ")
         }
         audio?.updateNowPlaying(title: title, playing: !playing.isEmpty)
+    }
+
+    /// Master's effective tempo when it has a grid, otherwise 120.
+    func effectBPM() -> Double {
+        if let bpm = state(tempoMaster).effectiveBPM, bpm > 0 { return bpm }
+        return EffectTiming.fallbackBPM
+    }
+
+    var echoSeconds: Double {
+        EffectTiming.seconds(fraction: echoDivision, bpm: effectBPM())
+    }
+
+    var delaySeconds: Double {
+        EffectTiming.seconds(fraction: delayDivision, bpm: effectBPM())
+    }
+
+    private func pushSends() {
+        audio?.setEchoSend(.a, enabled: deckA.echoSend)
+        audio?.setEchoSend(.b, enabled: deckB.echoSend)
+        audio?.setDelaySend(.a, enabled: deckA.delaySend)
+        audio?.setDelaySend(.b, enabled: deckB.delaySend)
+    }
+
+    private func pushEffectLevels() {
+        audio?.setEchoWet(echoWet)
+        audio?.setDelayWet(delayWet)
+        audio?.setEchoFeedback(echoFeedback)
+        audio?.setDelayFeedback(delayFeedback)
+    }
+
+    private func pushEffectClock(force: Bool) {
+        let echoTime = echoSeconds
+        let delayTime = delaySeconds
+        if !force, abs(echoTime - lastEchoTime) < 0.001, abs(delayTime - lastDelayTime) < 0.001 {
+            return
+        }
+        lastEchoTime = echoTime
+        lastDelayTime = delayTime
+        audio?.setEffectTimes(echo: echoTime, delay: delayTime)
     }
 
     private func pushEQ(_ id: DeckID) {
