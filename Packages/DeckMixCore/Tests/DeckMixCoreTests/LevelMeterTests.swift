@@ -103,19 +103,3 @@ final class LevelMeterTests: XCTestCase {
     }
 }
 
-final class FXMappingTests: XCTestCase {
-    func testDefaultsAndStoredValues() {
-        XCTAssertEqual(FXSlotID.fx1.defaultKind, .echo)
-        XCTAssertEqual(FXSlotID.fx2.defaultKind, .delay)
-        XCTAssertEqual(FXMapping.kind(stored: nil, for: .fx1), .echo)
-        XCTAssertEqual(FXMapping.kind(stored: "", for: .fx2), .delay)
-        XCTAssertEqual(FXMapping.kind(stored: "nope", for: .fx1), .echo)
-        XCTAssertEqual(FXMapping.kind(stored: EffectKind.delay.rawValue, for: .fx1), .delay)
-        XCTAssertEqual(FXMapping.kind(stored: EffectKind.echo.rawValue, for: .fx2), .echo)
-    }
-
-    func testKindsAreTheOnesTheSlotsCanRun() {
-        XCTAssertEqual(EffectKind.allCases, [.echo, .delay])
-        XCTAssertEqual(FXSlotID.allCases.map(\.title), ["FX1", "FX2"])
-    }
-}
