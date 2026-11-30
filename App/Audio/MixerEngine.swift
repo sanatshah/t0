@@ -258,7 +258,7 @@ final class MixerEngine {
     /// Delay from a deck's player to the mix, so a restarted follower can be
     /// aimed at the leader sample that will be heard with it.
     func playbackLatency(_ deck: DeckID) -> Double {
-        timePitch(deck).latency + eq(deck).latency + filter(deck).latency
+        timePitch(deck).latency + eq(deck).latency + channelFilter(deck).latency
     }
 
     func pause(_ deck: DeckID) {
@@ -829,6 +829,10 @@ final class MixerEngine {
 
     private func eq(_ deck: DeckID) -> AVAudioUnitEQ {
         deck == .a ? eqA : eqB
+    }
+
+    private func channelFilter(_ deck: DeckID) -> AVAudioUnitEQ {
+        deck == .a ? filterA : filterB
     }
 
     private func playbackFile(_ deck: DeckID) -> AVAudioFile? {
