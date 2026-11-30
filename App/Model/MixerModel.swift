@@ -227,11 +227,6 @@ final class MixerModel: ObservableObject {
         pushFilter(id)
     }
 
-    func setFilterEnabled(_ id: DeckID, _ enabled: Bool) {
-        update(id) { $0.filterEnabled = enabled }
-        pushFilter(id)
-    }
-
     func resetFilter(_ id: DeckID) {
         setFilter(id, position: ChannelFilter.centerPosition)
     }
@@ -647,7 +642,7 @@ final class MixerModel: ObservableObject {
 
     private func pushFilter(_ id: DeckID) {
         let deck = state(id)
-        audio?.setFilter(id, position: deck.filterPosition, enabled: deck.filterEnabled)
+        audio?.setFilter(id, position: deck.filterPosition, enabled: true)
     }
 
     private func pushGains() {
