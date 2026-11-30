@@ -14,28 +14,8 @@ struct FXScreen: View {
                 Text("Locked to the master tempo. 120 if that deck has no beat.")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.muted)
-                effectCard(
-                    title: "Echo",
-                    detail: "Damped repeats",
-                    division: model.echoDivision,
-                    seconds: model.echoSeconds,
-                    feedback: Binding(
-                        get: { model.echoFeedback / EffectTiming.maximumFeedback },
-                        set: { model.setEchoFeedback($0 * EffectTiming.maximumFeedback) }
-                    ),
-                    choose: { model.setEchoDivision($0) }
-                )
-                effectCard(
-                    title: "Delay",
-                    detail: "Clean repeats",
-                    division: model.delayDivision,
-                    seconds: model.delaySeconds,
-                    feedback: Binding(
-                        get: { model.delayFeedback / EffectTiming.maximumFeedback },
-                        set: { model.setDelayFeedback($0 * EffectTiming.maximumFeedback) }
-                    ),
-                    choose: { model.setDelayDivision($0) }
-                )
+                slotCard(.fx1)
+                slotCard(.fx2)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 28)
@@ -44,40 +24,62 @@ struct FXScreen: View {
         .paperScreen()
     }
 
-    private func effectCard(
-        title: String,
-        detail: String,
-        division: BeatFraction,
-        seconds: Double,
-        feedback: Binding<Double>,
-        choose: @escaping (BeatFraction) -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private func slotCard(_ slot: FXSlotID) -> some View {
+        let kind = slot == .fx1 ? model.fx1Kind : model.fx2Kind
+        let division = model.division(slot)
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title)
+                Text(slot.title)
                     .font(Theme.display(22))
                     .foregroundStyle(Theme.ink)
                 Spacer(minLength: 8)
-                Text(detail)
+                Text(kind.detail)
                     .paperLabel(size: 10)
             }
-            Text(String(format: "%.2f s", seconds))
+            HStack(spacing: 8) {
+                ForEach(EffectKind.allCases, id: \.self) { option in
+                    choiceButton(option.title, selected: option == kind) {
+                        model.setFXKind(slot, option)
+                    }
+                    .accessibilityLabel("\(slot.title) \(option.title)")
+                }
+            }
+            Text(String(format: "%.2f s", model.seconds(slot)))
                 .font(.system(size: 13, weight: .medium).monospacedDigit())
                 .foregroundStyle(Theme.muted)
             HStack(spacing: 8) {
                 ForEach(BeatFraction.allCases, id: \.self) { fraction in
                     beatButton(fraction, selected: fraction == division) {
-                        choose(fraction)
+                        model.setDivision(slot, fraction)
                     }
                 }
             }
             Text("Feedback")
                 .paperLabel(size: 10)
-            MasterFader(value: feedback, name: "\(title) feedback")
+            MasterFader(
+                value: Binding(
+                    get: { model.feedback(slot) / EffectTiming.maximumFeedback },
+                    set: { model.setFeedback(slot, $0 * EffectTiming.maximumFeedback) }
+                ),
+                name: "\(slot.title) feedback"
+            )
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .paperCard(radius: 16)
+    }
+
+    private func choiceButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .foregroundStyle(selected ? Color.white : Theme.ink)
+                .background(selected ? Theme.accent : Theme.recess, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func beatButton(_ fraction: BeatFraction, selected: Bool, action: @escaping () -> Void) -> some View {

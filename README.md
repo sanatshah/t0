@@ -33,15 +33,15 @@ Swipe sideways between four pages, or tap **Mix**, **A**, **B**, and **FX** at t
 
 **A and B.** Each deck has its own page. Tap **Load into A** (or B) and choose an mp3, m4a, wav, or aiff from Files. The app copies it to a 44.1 kHz file in t0’s Documents folder (about 20 MB per minute) and looks for a tempo and the first beat. Then use **Play**, drag the waveform to scrub, and **4 / 8 / 16** for a beat loop (tap the same number again to turn it off). The BPM is read-only. **Master** marks the tempo reference. The first deck you play is the master, until you tap **Master** on the other one. If the master stops and the other deck is still playing, that deck takes over. **Sync** on the other deck locks its speed and its beats to the master, and stays locked through a seek or a new loop. If the tempos are more than about 16% apart, after half time and double time, it says **Too far** and does not lock.
 
-**Mix.** Two channel strips. Each one shows a small tempo and an orange dot while that deck is playing (it flashes on the beat), then **Hi**, **Mid**, and **Low** knobs, a **Filter** knob, a volume fader, and **Echo** / **Delay** sends. Drag a knob up to boost and down to cut. Double-tap it to return to center, which is flat for the EQ and fully bypassed for the filter. The bottom of an EQ knob kills that band. The filter knob is always on: low-pass to the left, high-pass to the right, and silent at the center. Either send, or both, can be on. Turning a send off lets the repeats finish instead of cutting them. Under the strips are horizontal Echo and Delay sliders (how much of the effect comes back; the dry channel stays up), then the crossfader — **A** on the left, **B** on the right, lined up with those sliders — and a small master volume. The crossfader is equal-power, so the middle is not a hole. Let go near the center and it settles there. A light orange band on a deck's waveform is the loop.
+**Mix.** Two channel strips. Each one shows a small tempo and an orange dot while that deck is playing (it flashes on the beat), then **Hi**, **Mid**, and **Low** knobs, a **Filter** knob, a volume fader, and **FX1** / **FX2** sends. A thin stereo meter sits on the outer edge of each strip (left of A, right of B). It reads the channel after the EQ and filter and before the fader. Drag a knob up to boost and down to cut. Double-tap it to return to center, which is flat for the EQ and fully bypassed for the filter. The bottom of an EQ knob kills that band. The filter knob is always on: low-pass to the left, high-pass to the right, and silent at the center. Either send, or both, can be on. Turning a send off lets the repeats finish instead of cutting them. Under the strips are horizontal FX1 and FX2 sliders (how much of that slot comes back; the dry channel stays up), then the crossfader — **A** on the left, **B** on the right, lined up with those sliders — and a small master volume. The crossfader is equal-power, so the middle is not a hole. Let go near the center and it settles there. A light orange band on a deck's waveform is the loop.
 
-**FX.** Echo is a damped, longer repeat. Delay is a clean one. Each has a beat length (1/4, 1/2, 3/4, 1) and a feedback slider. Both follow the master deck's tempo, or 120 if that deck has no beat.
+**FX.** Two slots, **FX1** and **FX2**. Each one runs either Echo (a damped repeat) or Delay (a clean one). FX1 starts as Echo and FX2 as Delay, and the choice is remembered. A slot shows that effect's beat length (1/4, 1/2, 3/4, 1) and feedback. Both follow the master deck's tempo, or 120 if that deck has no beat. Switching the effect dips the return for a moment so it does not click.
 
 Audio keeps going when the screen locks or you leave the app, as long as a deck is actually playing. The silent switch does not mute it. Pause both decks and iOS is free to suspend the app. A phone call, or unplugging headphones, pauses playback.
 
 ## Tests
 
-The tempo detector, beat-grid anchor, loop lengths, waveform peaks, crossfader curve, tap tempo, master/slave sync, EQ knob mapping, effect timing, and the sample schedule live in `Packages/DeckMixCore`. They do not use AVFoundation, so they run without a phone:
+The tempo detector, beat-grid anchor, loop lengths, waveform peaks, crossfader curve, tap tempo, master/slave sync, EQ knob mapping, effect timing, meter levels, and the sample schedule live in `Packages/DeckMixCore`. They do not use AVFoundation, so they run without a phone:
 
 ```bash
 cd Packages/DeckMixCore
@@ -59,14 +59,15 @@ On a Mac, use the `swift` that comes with Xcode (`xcode-select` pointed at Xcode
 - Loops of 4, 8, or 16 beats. The loop starts on the beat the playhead is already in, the length is a whole number of samples, and the player repeats one buffer with `AVAudioPlayerNode`’s loop option so the wrap is not driven by a timer.
 - Overview waveforms from min/max peaks computed while the file is read, with a playhead, the loop, and beat ticks.
 - Per-deck three-band EQ. The middle of the knob is flat, the top is about +6 dB, and the bottom kills the band. A per-channel filter sits after the EQ and before the fader: center is bypassed, left is a resonant low-pass down to about 200 Hz, right is a resonant high-pass up to about 8 kHz. Volume fader, equal-power crossfader, master volume.
-- Post-fader echo and delay sends. Echo is a damped `AVAudioUnitDelay`. Delay is a cleaner one. Both are beat-synced to the master tempo. The dry path stays up; the Mix sliders are the wet returns. Sends are gates, so tails ring out.
+- Pre-fader stereo level meters, one on the outside of each channel. A tap on the filter output measures RMS and peak; the bar attacks quickly and falls over about 300 ms, with a short peak hold. The top segments are the clip zone.
+- Post-fader FX1 and FX2 sends. Each slot is an `AVAudioUnitDelay` that can run a damped echo or a clean delay. Both are beat-synced to the master tempo. The dry path stays up; the Mix sliders are the wet returns. Sends are gates, so tails ring out. The slot's effect is stored in UserDefaults.
 - Master/slave sync. One deck is the tempo master. Sync on the other deck sets `AVAudioUnitTimePitch` so its effective tempo matches, or the nearest half or double, within ±16%, and moves the playhead so the beats line up. The lock stays on and re-aligns after a seek or a new loop. Pitch stays put. Loops stay a whole number of beats on the source grid.
 - Playback audio session so sound continues with the screen locked and in the background. Headphone unplug and audio interruptions pause the decks. Bluetooth play/pause pauses or resumes whatever was playing.
 
 ## Known limitations
 
 - No headphone cue, no split output, and no separate cue mix. That was left out on purpose.
-- No effects beyond the EQ, the channel filter, and the echo and delay sends. Sync will stretch the tempo by at most 16% and keeps the original pitch. Farther than that, or when the master has no tempo, it does not lock. Half time and double time count as a match, so 62 against 124 does not double the file. Locking or re-aligning seeks that deck, so there is a short gap, the same as a scrub. The stretch sits after the loop buffer, so a loop seam can be a few milliseconds softer than with the rate at 1. Beat detection can miss a track with no drums. There is no manual tempo edit when it does.
+- No effects beyond the EQ, the channel filter, and the two send slots. Each slot can be echo or delay, and that is the whole list. Sync will stretch the tempo by at most 16% and keeps the original pitch. Farther than that, or when the master has no tempo, it does not lock. Half time and double time count as a match, so 62 against 124 does not double the file. Locking or re-aligning seeks that deck, so there is a short gap, the same as a scrub. The stretch sits after the loop buffer, so a loop seam can be a few milliseconds softer than with the rate at 1. Beat detection can miss a track with no drums. There is no manual tempo edit when it does.
 - Beat detection listens to the first 90 seconds, prefers a kick-like pulse between 70 and 175 BPM, and can miss half-time, sparse, or ambient tracks. There is no manual grid edit when the ticks miss the kicks.
 - Turning a loop on, or scrubbing, stops and reschedules that deck, so there is a short gap. Once the loop buffer is playing, the repeat itself is sample-accurate.
 - Scrubbing outside an active loop clears the loop.
@@ -81,15 +82,16 @@ This copy was checked with `swift test` on Linux. Xcode and the iOS SDK are not 
 
 1. Install, trust the developer certificate, and confirm t0 opens. The icon is a charcoal record on paper.
 2. On page A, load one song and play it through the phone speaker.
-3. On page B, load a second song. On Mix, move both volumes, the crossfader, and the master. Both songs should come out of the same speaker. Turn Low down on A and confirm the bass drops. Double-tap that knob and confirm the bass comes back.
-4. If you have them, repeat on a Bluetooth speaker and on wired headphones.
-5. With a deck playing, lock the screen for a minute and confirm the music continues. Unlock and confirm the playhead caught up.
-6. Turn on a 4-beat, 8-beat, and 16-beat loop. Listen for a click at the seam and for the loop landing on the beat the detector found.
-7. On Mix, with a deck playing, confirm the orange dot on that strip flashes with the beat and disappears when you pause.
-8. Scrub the waveform and confirm the playhead follows.
-9. Switch away to another app and come back.
-10. Unplug headphones, or take a call, and confirm the mix pauses instead of jumping to the phone speaker at full level.
-11. With both decks playing, the one you started first shows **Master**. Tap **Sync** on the other. Its BPM should meet the master, or sit at half or double, and the kicks should land together. Seek or turn a loop on and confirm they still line up. Pause the master and confirm the playing deck takes **Master**. Two tempos more than about 16% apart should leave the speed alone and flash **Too far**.
+3. On page B, load a second song. On Mix, move both volumes, the crossfader, and the master. Both songs should come out of the same speaker. Turn Low down on A and confirm the bass drops. Double-tap that knob and confirm the bass comes back. The meters on the outer edges of the strips should move with the music and ignore the channel fader. FX1 and FX2 are the sends.
+4. On FX, switch FX1 from Echo to Delay and back. The return should dip instead of clicking, and the choice should still be there after you leave the app and come back.
+5. If you have them, repeat on a Bluetooth speaker and on wired headphones.
+6. With a deck playing, lock the screen for a minute and confirm the music continues. Unlock and confirm the playhead caught up.
+7. Turn on a 4-beat, 8-beat, and 16-beat loop. Listen for a click at the seam and for the loop landing on the beat the detector found.
+8. On Mix, with a deck playing, confirm the orange dot on that strip flashes with the beat and disappears when you pause.
+9. Scrub the waveform and confirm the playhead follows.
+10. Switch away to another app and come back.
+11. Unplug headphones, or take a call, and confirm the mix pauses instead of jumping to the phone speaker at full level.
+12. With both decks playing, the one you started first shows **Master**. Tap **Sync** on the other. Its BPM should meet the master, or sit at half or double, and the kicks should land together. Seek or turn a loop on and confirm they still line up. Pause the master and confirm the playing deck takes **Master**. Two tempos more than about 16% apart should leave the speed alone and flash **Too far**.
 
 ## Regenerating the Xcode project
 

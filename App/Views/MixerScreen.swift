@@ -9,16 +9,21 @@ struct MixerScreen: View {
             let height = geo.size.height
             let gap: CGFloat = height < 680 ? 4 : 6
             VStack(spacing: gap) {
-                HStack(alignment: .top, spacing: 10) {
-                    strip(.a)
-                    strip(.b)
+                HStack(alignment: .top, spacing: 4) {
+                    channelMeter(.a)
+                    HStack(alignment: .top, spacing: 8) {
+                        strip(.a)
+                        strip(.b)
+                    }
+                    .frame(maxHeight: .infinity)
+                    channelMeter(.b)
                 }
                 .frame(maxHeight: .infinity)
                 wetSliders
                 crossfader
                 master
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .padding(.top, 2)
             .padding(.bottom, 2)
             .frame(width: geo.size.width, height: height, alignment: .top)
@@ -59,8 +64,8 @@ struct MixerScreen: View {
                 )
                 .frame(maxHeight: .infinity)
                 HStack(spacing: 4) {
-                    sendButton("Echo", on: deck.echoSend) { model.setEchoSend(id, !deck.echoSend) }
-                    sendButton("Delay", on: deck.delaySend) { model.setDelaySend(id, !deck.delaySend) }
+                    sendButton("FX1", on: deck.fx1Send) { model.setFX1Send(id, !deck.fx1Send) }
+                    sendButton("FX2", on: deck.fx2Send) { model.setFX2Send(id, !deck.fx2Send) }
                 }
             }
             .padding(.horizontal, 6)
@@ -164,10 +169,16 @@ struct MixerScreen: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    private func channelMeter(_ id: DeckID) -> some View {
+        let levels = id == .a ? model.meterA : model.meterB
+        return ChannelMeter(levels: levels, name: id.name)
+            .frame(maxHeight: .infinity)
+    }
+
     private var wetSliders: some View {
         VStack(spacing: 4) {
-            wetSlider("Echo", value: Binding(get: { model.echoWet }, set: { model.setEchoWet($0) }))
-            wetSlider("Delay", value: Binding(get: { model.delayWet }, set: { model.setDelayWet($0) }))
+            wetSlider("FX1", value: Binding(get: { model.fx1Wet }, set: { model.setFX1Wet($0) }))
+            wetSlider("FX2", value: Binding(get: { model.fx2Wet }, set: { model.setFX2Wet($0) }))
         }
     }
 
@@ -203,6 +214,40 @@ struct MixerScreen: View {
             MasterFader(value: Binding(get: { model.master }, set: { model.setMaster($0) }))
         }
         .padding(.horizontal, 4)
+    }
+}
+
+/// Two thin LED columns, left then right. Sits on the outer edge of a channel strip.
+struct ChannelMeter: View {
+    var levels: ChannelMeterLevels
+    var name: String
+
+    var body: some View {
+        HStack(spacing: 1) {
+            column(level: levels.left, peak: levels.leftPeak)
+            column(level: levels.right, peak: levels.rightPeak)
+        }
+        .frame(width: 8)
+        .accessibilityElement()
+        .accessibilityLabel("\(name) level")
+        .accessibilityValue("Left \(levels.left) of \(LevelMeter.segmentCount), right \(levels.right) of \(LevelMeter.segmentCount)")
+    }
+
+    private func column(level: Int, peak: Int) -> some View {
+        let count = LevelMeter.segmentCount
+        return VStack(spacing: 1.5) {
+            ForEach((0..<count).reversed(), id: \.self) { index in
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(color(index: index, level: level, peak: peak))
+                    .frame(maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func color(index: Int, level: Int, peak: Int) -> Color {
+        let on = index < level || index == peak - 1
+        guard on else { return Theme.recess }
+        return LevelMeter.isClipSegment(index) ? Theme.accent : Theme.ink
     }
 }
 

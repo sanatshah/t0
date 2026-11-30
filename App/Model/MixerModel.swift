@@ -15,12 +15,17 @@ final class MixerModel: ObservableObject {
     @Published private(set) var tempoMaster: DeckID = .a
     /// The deck whose rate and phase stay locked to `tempoMaster`. Never the master itself.
     @Published private(set) var syncLocked: DeckID?
-    @Published var echoWet = 0.45
-    @Published var delayWet = 0.45
-    @Published var echoFeedback = 0.7
-    @Published var delayFeedback = 0.35
-    @Published var echoDivision: BeatFraction = .half
-    @Published var delayDivision: BeatFraction = .quarter
+    @Published var fx1Wet = 0.45
+    @Published var fx2Wet = 0.45
+    @Published var fx1Feedback = 0.7
+    @Published var fx2Feedback = 0.35
+    @Published var fx1Division: BeatFraction = .half
+    @Published var fx2Division: BeatFraction = .quarter
+    @Published private(set) var fx1Kind: EffectKind
+    @Published private(set) var fx2Kind: EffectKind
+    /// Lit LED counts for the pre-fader stereo meters. Updated when a segment changes.
+    @Published private(set) var meterA = ChannelMeterLevels()
+    @Published private(set) var meterB = ChannelMeterLevels()
 
     private var audio: MixerEngine?
     private var masterPinned = false
@@ -33,8 +38,22 @@ final class MixerModel: ObservableObject {
     private var pausedByRemote: [DeckID] = []
     private var resumeAfterInterruption: [DeckID] = []
     private var transportLock = false
-    private var lastEchoTime = -1.0
-    private var lastDelayTime = -1.0
+    private var lastFX1Time = -1.0
+    private var lastFX2Time = -1.0
+    private var meterEnvA = (left: MeterEnvelope(), right: MeterEnvelope())
+    private var meterEnvB = (left: MeterEnvelope(), right: MeterEnvelope())
+    private var lastMeterTick = Date()
+
+    private static let fx1KindKey = "t0.fx1.kind"
+    private static let fx2KindKey = "t0.fx2.kind"
+    /// How long a meter peak segment stays after the bar falls.
+    private static let meterHold = 0.7
+
+    init() {
+        let defaults = UserDefaults.standard
+        fx1Kind = FXMapping.kind(stored: defaults.string(forKey: Self.fx1KindKey), for: .fx1)
+        fx2Kind = FXMapping.kind(stored: defaults.string(forKey: Self.fx2KindKey), for: .fx2)
+    }
 
     func state(_ id: DeckID) -> DeckState {
         id == .a ? deckA : deckB
@@ -59,6 +78,8 @@ final class MixerModel: ObservableObject {
             pushSends()
             pushEffectLevels()
             pushEffectClock(force: true)
+            engine.setFXKind(.fx1, fx1Kind, ramp: false)
+            engine.setFXKind(.fx2, fx2Kind, ramp: false)
         } catch {
             errorMessage = "Audio didn't start. Force-quit t0 and open it again."
         }
@@ -231,44 +252,84 @@ final class MixerModel: ObservableObject {
         setFilter(id, position: ChannelFilter.centerPosition)
     }
 
-    func setEchoSend(_ id: DeckID, _ enabled: Bool) {
-        update(id) { $0.echoSend = enabled }
-        audio?.setEchoSend(id, enabled: enabled)
+    func setFX1Send(_ id: DeckID, _ enabled: Bool) {
+        update(id) { $0.fx1Send = enabled }
+        audio?.setFX1Send(id, enabled: enabled)
     }
 
-    func setDelaySend(_ id: DeckID, _ enabled: Bool) {
-        update(id) { $0.delaySend = enabled }
-        audio?.setDelaySend(id, enabled: enabled)
+    func setFX2Send(_ id: DeckID, _ enabled: Bool) {
+        update(id) { $0.fx2Send = enabled }
+        audio?.setFX2Send(id, enabled: enabled)
     }
 
-    func setEchoWet(_ value: Double) {
-        echoWet = EffectTiming.wet(value)
-        audio?.setEchoWet(echoWet)
+    func setFX1Wet(_ value: Double) {
+        fx1Wet = EffectTiming.wet(value)
+        audio?.setFX1Wet(fx1Wet)
     }
 
-    func setDelayWet(_ value: Double) {
-        delayWet = EffectTiming.wet(value)
-        audio?.setDelayWet(delayWet)
+    func setFX2Wet(_ value: Double) {
+        fx2Wet = EffectTiming.wet(value)
+        audio?.setFX2Wet(fx2Wet)
     }
 
-    func setEchoFeedback(_ value: Double) {
-        echoFeedback = EffectTiming.feedback(value)
-        audio?.setEchoFeedback(echoFeedback)
+    func setFX1Feedback(_ value: Double) {
+        fx1Feedback = EffectTiming.feedback(value)
+        audio?.setFX1Feedback(fx1Feedback)
     }
 
-    func setDelayFeedback(_ value: Double) {
-        delayFeedback = EffectTiming.feedback(value)
-        audio?.setDelayFeedback(delayFeedback)
+    func setFX2Feedback(_ value: Double) {
+        fx2Feedback = EffectTiming.feedback(value)
+        audio?.setFX2Feedback(fx2Feedback)
     }
 
-    func setEchoDivision(_ division: BeatFraction) {
-        echoDivision = division
+    func setFX1Division(_ division: BeatFraction) {
+        fx1Division = division
         pushEffectClock(force: true)
     }
 
-    func setDelayDivision(_ division: BeatFraction) {
-        delayDivision = division
+    func setFX2Division(_ division: BeatFraction) {
+        fx2Division = division
         pushEffectClock(force: true)
+    }
+
+    func setFXKind(_ slot: FXSlotID, _ kind: EffectKind) {
+        switch slot {
+        case .fx1:
+            guard kind != fx1Kind else { return }
+            fx1Kind = kind
+            UserDefaults.standard.set(kind.rawValue, forKey: Self.fx1KindKey)
+        case .fx2:
+            guard kind != fx2Kind else { return }
+            fx2Kind = kind
+            UserDefaults.standard.set(kind.rawValue, forKey: Self.fx2KindKey)
+        }
+        audio?.setFXKind(slot, kind, ramp: true)
+    }
+
+    func division(_ slot: FXSlotID) -> BeatFraction {
+        slot == .fx1 ? fx1Division : fx2Division
+    }
+
+    func seconds(_ slot: FXSlotID) -> Double {
+        slot == .fx1 ? fx1Seconds : fx2Seconds
+    }
+
+    func feedback(_ slot: FXSlotID) -> Double {
+        slot == .fx1 ? fx1Feedback : fx2Feedback
+    }
+
+    func setFeedback(_ slot: FXSlotID, _ value: Double) {
+        switch slot {
+        case .fx1: setFX1Feedback(value)
+        case .fx2: setFX2Feedback(value)
+        }
+    }
+
+    func setDivision(_ slot: FXSlotID, _ division: BeatFraction) {
+        switch slot {
+        case .fx1: setFX1Division(division)
+        case .fx2: setFX2Division(division)
+        }
     }
 
     func setVolume(_ id: DeckID, _ value: Double) {
@@ -400,6 +461,7 @@ final class MixerModel: ObservableObject {
     }
 
     private func tick() {
+        updateMeters()
         guard !transportLock else { return }
         for id in DeckID.allCases {
             var deck = state(id)
@@ -602,37 +664,63 @@ final class MixerModel: ObservableObject {
         return EffectTiming.fallbackBPM
     }
 
-    var echoSeconds: Double {
-        EffectTiming.seconds(fraction: echoDivision, bpm: effectBPM())
+    var fx1Seconds: Double {
+        EffectTiming.seconds(fraction: fx1Division, bpm: effectBPM())
     }
 
-    var delaySeconds: Double {
-        EffectTiming.seconds(fraction: delayDivision, bpm: effectBPM())
+    var fx2Seconds: Double {
+        EffectTiming.seconds(fraction: fx2Division, bpm: effectBPM())
     }
 
     private func pushSends() {
-        audio?.setEchoSend(.a, enabled: deckA.echoSend)
-        audio?.setEchoSend(.b, enabled: deckB.echoSend)
-        audio?.setDelaySend(.a, enabled: deckA.delaySend)
-        audio?.setDelaySend(.b, enabled: deckB.delaySend)
+        audio?.setFX1Send(.a, enabled: deckA.fx1Send)
+        audio?.setFX1Send(.b, enabled: deckB.fx1Send)
+        audio?.setFX2Send(.a, enabled: deckA.fx2Send)
+        audio?.setFX2Send(.b, enabled: deckB.fx2Send)
     }
 
     private func pushEffectLevels() {
-        audio?.setEchoWet(echoWet)
-        audio?.setDelayWet(delayWet)
-        audio?.setEchoFeedback(echoFeedback)
-        audio?.setDelayFeedback(delayFeedback)
+        audio?.setFX1Wet(fx1Wet)
+        audio?.setFX2Wet(fx2Wet)
+        audio?.setFX1Feedback(fx1Feedback)
+        audio?.setFX2Feedback(fx2Feedback)
     }
 
     private func pushEffectClock(force: Bool) {
-        let echoTime = echoSeconds
-        let delayTime = delaySeconds
-        if !force, abs(echoTime - lastEchoTime) < 0.001, abs(delayTime - lastDelayTime) < 0.001 {
+        let fx1Time = fx1Seconds
+        let fx2Time = fx2Seconds
+        if !force, abs(fx1Time - lastFX1Time) < 0.001, abs(fx2Time - lastFX2Time) < 0.001 {
             return
         }
-        lastEchoTime = echoTime
-        lastDelayTime = delayTime
-        audio?.setEffectTimes(echo: echoTime, delay: delayTime)
+        lastFX1Time = fx1Time
+        lastFX2Time = fx2Time
+        audio?.setEffectTimes(fx1: fx1Time, fx2: fx2Time)
+    }
+
+    private func updateMeters() {
+        let now = Date()
+        let dt = min(0.1, max(0.001, now.timeIntervalSince(lastMeterTick)))
+        lastMeterTick = now
+        guard let audio else { return }
+        let nextA = meterLevels(&meterEnvA, reading: audio.meterReading(.a), dt: dt)
+        let nextB = meterLevels(&meterEnvB, reading: audio.meterReading(.b), dt: dt)
+        if nextA != meterA { meterA = nextA }
+        if nextB != meterB { meterB = nextB }
+    }
+
+    private func meterLevels(
+        _ envelope: inout (left: MeterEnvelope, right: MeterEnvelope),
+        reading: (left: LevelReading, right: LevelReading),
+        dt: Double
+    ) -> ChannelMeterLevels {
+        envelope.left = envelope.left.advanced(measuredLinear: reading.left.drive, dt: dt, holdSeconds: Self.meterHold)
+        envelope.right = envelope.right.advanced(measuredLinear: reading.right.drive, dt: dt, holdSeconds: Self.meterHold)
+        return ChannelMeterLevels(
+            left: LevelMeter.litSegments(position: envelope.left.position),
+            leftPeak: LevelMeter.litSegments(position: envelope.left.peak),
+            right: LevelMeter.litSegments(position: envelope.right.position),
+            rightPeak: LevelMeter.litSegments(position: envelope.right.peak)
+        )
     }
 
     private func pushEQ(_ id: DeckID) {
@@ -698,4 +786,12 @@ final class MixerModel: ObservableObject {
     deinit {
         timer?.invalidate()
     }
+}
+
+/// How many LED segments are lit on one channel, plus the held peak segment.
+struct ChannelMeterLevels: Equatable {
+    var left = 0
+    var leftPeak = 0
+    var right = 0
+    var rightPeak = 0
 }
