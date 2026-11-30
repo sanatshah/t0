@@ -28,9 +28,9 @@ struct DeckState {
     var lowGain = ChannelEQ.unityGainDB
     var midGain = ChannelEQ.unityGainDB
     var highGain = ChannelEQ.unityGainDB
-    /// Post-fader sends. Off stops new audio into the effect; it does not clear the tail.
-    var echoSend = false
-    var delaySend = false
+    /// Post-fader sends into FX1 and FX2. Off stops new audio; it does not clear the tail.
+    var fx1Send = false
+    var fx2Send = false
     /// 0 is full low-pass, 0.5 is bypass, 1 is full high-pass. Always in the circuit.
     var filterPosition = ChannelFilter.centerPosition
     var activeLoopBeats: Int?

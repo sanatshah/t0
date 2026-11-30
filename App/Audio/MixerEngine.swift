@@ -2,6 +2,7 @@ import AVFoundation
 import DeckMixCore
 import Foundation
 import MediaPlayer
+import os
 import UIKit
 
 private struct FilterSmooth {
@@ -12,12 +13,14 @@ private struct FilterSmooth {
 }
 
 /// Each deck is player → time pitch → EQ → filter → fader → main mix (dry).
-/// The filter sits before the fader, so it is in the post-fader echo and delay
-/// sends too. The fader fans out into per-deck send mixers. Those sends sum
-/// into one effect each, and the effect returns land on later buses of the
-/// main mix. Nothing feeds an effect back into a deck, so the graph has no
-/// cycle. Turning a send down stops new audio from entering that effect; the
-/// unit itself keeps running, so the tail rings out.
+/// The filter sits before the fader, so it is in the post-fader FX sends too.
+/// A tap on each filter output is the pre-fader channel meter.
+/// The fader fans out into per-deck send mixers. FX1 is the first effect chain
+/// and FX2 is the second. Each slot can run echo or delay; the unit stays, and
+/// only its tone changes. The returns land on later buses of the main mix.
+/// Nothing feeds an effect back into a deck, so the graph has no cycle.
+/// Turning a send down stops new audio from entering that effect; the unit
+/// itself keeps running, so the tail rings out.
 /// Whatever route iOS is using — phone, wired, Bluetooth — is the only output.
 final class MixerEngine {
     static let sampleRate: Double = 44_100
@@ -68,8 +71,10 @@ final class MixerEngine {
     private let session = AVAudioSession.sharedInstance()
     private var echoSendOn = (a: false, b: false)
     private var delaySendOn = (a: false, b: false)
-    private var echoWetLevel: Float = 0.45
-    private var delayWetLevel: Float = 0.45
+    private var fx1Ramp = SlotRamp(kind: .echo, wet: 0.45)
+    private var fx2Ramp = SlotRamp(kind: .delay, wet: 0.45)
+    private let probeA = MeterProbe()
+    private let probeB = MeterProbe()
     private var smoothTimer: Timer?
     private var eqTargetA = (low: 0.0, mid: 0.0, high: 0.0)
     private var eqTargetB = (low: 0.0, mid: 0.0, high: 0.0)
@@ -118,6 +123,7 @@ final class MixerEngine {
             throw EngineError.unexpectedFormat
         }
         connect(format)
+        installMeterTaps()
         engine.prepare()
         try engine.start()
         startSmoothing()
@@ -130,6 +136,7 @@ final class MixerEngine {
 
     deinit {
         smoothTimer?.invalidate()
+        removeMeterTaps()
     }
 
     func attach(deck: DeckID, url: URL, frameCount: Int) throws {
@@ -273,7 +280,7 @@ final class MixerEngine {
         }
     }
 
-    func setEchoSend(_ deck: DeckID, enabled: Bool) {
+    func setFX1Send(_ deck: DeckID, enabled: Bool) {
         switch deck {
         case .a: echoSendOn.a = enabled
         case .b: echoSendOn.b = enabled
@@ -281,7 +288,7 @@ final class MixerEngine {
         applyEffectGains()
     }
 
-    func setDelaySend(_ deck: DeckID, enabled: Bool) {
+    func setFX2Send(_ deck: DeckID, enabled: Bool) {
         switch deck {
         case .a: delaySendOn.a = enabled
         case .b: delaySendOn.b = enabled
@@ -290,28 +297,44 @@ final class MixerEngine {
     }
 
     /// Wet return level, 0...1. The dry deck path is not turned down.
-    func setEchoWet(_ value: Double) {
-        echoWetLevel = Float(EffectTiming.wet(value))
+    func setFX1Wet(_ value: Double) {
+        fx1Ramp.wet = Float(EffectTiming.wet(value))
         applyEffectGains()
     }
 
-    func setDelayWet(_ value: Double) {
-        delayWetLevel = Float(EffectTiming.wet(value))
+    func setFX2Wet(_ value: Double) {
+        fx2Ramp.wet = Float(EffectTiming.wet(value))
         applyEffectGains()
     }
 
     /// `value` is 0...1. The unit wants percent.
-    func setEchoFeedback(_ value: Double) {
+    func setFX1Feedback(_ value: Double) {
         echo.feedback = Float(EffectTiming.feedback(value) * 100)
     }
 
-    func setDelayFeedback(_ value: Double) {
+    func setFX2Feedback(_ value: Double) {
         delay.feedback = Float(EffectTiming.feedback(value) * 100)
     }
 
-    func setEffectTimes(echo echoTime: Double, delay delayTime: Double) {
-        echo.delayTime = clampedDelay(echoTime)
-        delay.delayTime = clampedDelay(delayTime)
+    func setEffectTimes(fx1: Double, fx2: Double) {
+        echo.delayTime = clampedDelay(fx1)
+        delay.delayTime = clampedDelay(fx2)
+    }
+
+    /// `ramp` ducks the return, changes the slot's tone, then brings the return back.
+    /// Pass false at launch, before anything is playing.
+    func setFXKind(_ slot: FXSlotID, _ kind: EffectKind, ramp: Bool) {
+        switch slot {
+        case .fx1:
+            updateKind(kind, ramp: &fx1Ramp, unit: echo, returnNode: echoReturn, animated: ramp)
+        case .fx2:
+            updateKind(kind, ramp: &fx2Ramp, unit: delay, returnNode: delayReturn, animated: ramp)
+        }
+    }
+
+    /// Latest pre-fader levels. Safe to call from the main thread.
+    func meterReading(_ deck: DeckID) -> (left: LevelReading, right: LevelReading) {
+        deck == .a ? probeA.read() : probeB.read()
     }
 
     private func clampedDelay(_ seconds: Double) -> TimeInterval {
@@ -372,8 +395,92 @@ final class MixerEngine {
         echoSendB.outputVolume = echoSendOn.b ? 1 : 0
         delaySendA.outputVolume = delaySendOn.a ? 1 : 0
         delaySendB.outputVolume = delaySendOn.b ? 1 : 0
-        echoReturn.outputVolume = echoWetLevel
-        delayReturn.outputVolume = delayWetLevel
+        if fx1Ramp.phase == .idle {
+            fx1Ramp.gain = fx1Ramp.wet
+            echoReturn.outputVolume = fx1Ramp.gain
+        }
+        if fx2Ramp.phase == .idle {
+            fx2Ramp.gain = fx2Ramp.wet
+            delayReturn.outputVolume = fx2Ramp.gain
+        }
+    }
+
+    private func updateKind(
+        _ kind: EffectKind,
+        ramp: inout SlotRamp,
+        unit: AVAudioUnitDelay,
+        returnNode: AVAudioMixerNode,
+        animated: Bool
+    ) {
+        if kind == ramp.kind, ramp.pending == nil, ramp.phase == .idle { return }
+        if kind == ramp.pending { return }
+        if !animated || ramp.wet <= 0.001 {
+            ramp.kind = kind
+            ramp.pending = nil
+            ramp.phase = .idle
+            ramp.step = 0
+            ramp.gain = ramp.wet
+            applyTone(kind, to: unit)
+            returnNode.outputVolume = ramp.gain
+            return
+        }
+        if kind == ramp.kind, ramp.phase == .down {
+            ramp.pending = nil
+            ramp.phase = .up
+            ramp.step = 0
+            return
+        }
+        ramp.pending = kind
+        if ramp.phase != .down {
+            ramp.phase = .down
+            ramp.step = 0
+        }
+    }
+
+    private func stepFXRamps() {
+        stepRamp(&fx1Ramp, unit: echo, returnNode: echoReturn)
+        stepRamp(&fx2Ramp, unit: delay, returnNode: delayReturn)
+    }
+
+    private func stepRamp(_ ramp: inout SlotRamp, unit: AVAudioUnitDelay, returnNode: AVAudioMixerNode) {
+        switch ramp.phase {
+        case .idle:
+            ramp.gain = ramp.wet
+        case .down:
+            ramp.step += 1
+            let progress = min(1, Float(ramp.step) / Float(SlotRamp.downSteps))
+            ramp.gain = ramp.wet * (1 - progress)
+            if ramp.step >= SlotRamp.downSteps {
+                if let pending = ramp.pending {
+                    ramp.kind = pending
+                    applyTone(pending, to: unit)
+                }
+                ramp.pending = nil
+                ramp.phase = .up
+                ramp.step = 0
+                ramp.gain = 0
+            }
+        case .up:
+            ramp.step += 1
+            let progress = min(1, Float(ramp.step) / Float(SlotRamp.upSteps))
+            ramp.gain = ramp.wet * progress
+            if ramp.step >= SlotRamp.upSteps {
+                ramp.phase = .idle
+                ramp.gain = ramp.wet
+            }
+        }
+        returnNode.outputVolume = ramp.gain
+    }
+
+    /// Echo is the damped repeat. Delay is the clean one. The delay time and
+    /// feedback stay where the slot left them.
+    private func applyTone(_ kind: EffectKind, to unit: AVAudioUnitDelay) {
+        switch kind {
+        case .echo:
+            unit.lowPassCutoff = 2_200
+        case .delay:
+            unit.lowPassCutoff = 14_000
+        }
     }
 
     private func configureEcho(_ unit: AVAudioUnitDelay) {
@@ -459,6 +566,7 @@ final class MixerEngine {
         glideFilter(&filterNowB, toward: filterGoalB)
         writeFilter(filterA, state: filterNowA)
         writeFilter(filterB, state: filterNowB)
+        stepFXRamps()
     }
 
     private func glideEQ(_ now: inout (low: Double, mid: Double, high: Double), toward target: (low: Double, mid: Double, high: Double)) {
@@ -541,6 +649,7 @@ final class MixerEngine {
         }
         let wasRunning = engine.isRunning
         engine.stop()
+        removeMeterTaps()
         engine.disconnectNodeOutput(playerA)
         engine.disconnectNodeOutput(playerB)
         engine.disconnectNodeOutput(pitchA)
@@ -563,9 +672,35 @@ final class MixerEngine {
         engine.disconnectNodeOutput(delayReturn)
         engine.disconnectNodeOutput(mix)
         connect(format)
+        installMeterTaps()
         engine.prepare()
         if wasRunning {
             try engine.start()
+        }
+    }
+
+    private func installMeterTaps() {
+        guard let format = connectedFormat else { return }
+        installMeterTap(on: filterA, probe: probeA, format: format)
+        installMeterTap(on: filterB, probe: probeB, format: format)
+    }
+
+    private func removeMeterTaps() {
+        filterA.removeTap(onBus: 0)
+        filterB.removeTap(onBus: 0)
+    }
+
+    /// Post-EQ, post-filter, pre-fader. The block only stores two levels.
+    private func installMeterTap(on node: AVAudioNode, probe: MeterProbe, format: AVAudioFormat) {
+        node.removeTap(onBus: 0)
+        node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            guard let data = buffer.floatChannelData else { return }
+            let frames = Int(buffer.frameLength)
+            guard frames > 0 else { return }
+            let channels = Int(buffer.format.channelCount)
+            let left = LevelMeter.measure(samples: data[0], count: frames)
+            let right = channels > 1 ? LevelMeter.measure(samples: data[1], count: frames) : left
+            probe.store(left: left, right: right)
         }
     }
 
@@ -726,5 +861,51 @@ enum EngineError: LocalizedError {
         case .sliceTooBig:
             return "That section of the track is too long to schedule."
         }
+    }
+}
+
+/// Duck the return, change the effect, then rise. About 50 ms down and 70 ms up at 60 fps.
+private struct SlotRamp {
+    enum Phase {
+        case idle
+        case down
+        case up
+    }
+
+    static let downSteps = 3
+    static let upSteps = 4
+
+    var kind: EffectKind
+    var wet: Float
+    var gain: Float
+    var pending: EffectKind?
+    var phase: Phase = .idle
+    var step = 0
+
+    init(kind: EffectKind, wet: Float) {
+        self.kind = kind
+        self.wet = wet
+        self.gain = wet
+    }
+}
+
+/// Latest RMS and peak for one deck. The audio tap writes it; the main thread reads it.
+private final class MeterProbe: @unchecked Sendable {
+    private struct State: Sendable {
+        var left = LevelReading.silence
+        var right = LevelReading.silence
+    }
+
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+
+    func store(left: LevelReading, right: LevelReading) {
+        lock.withLock { state in
+            state.left = left
+            state.right = right
+        }
+    }
+
+    func read() -> (left: LevelReading, right: LevelReading) {
+        lock.withLock { ($0.left, $0.right) }
     }
 }
