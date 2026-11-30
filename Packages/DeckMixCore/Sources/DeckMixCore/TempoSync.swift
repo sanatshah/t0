@@ -111,10 +111,28 @@ public enum SyncClock {
     /// `rate` above 1 consumes the file faster, so the frame moves further.
     public static func frame(secondsAfter seconds: Double, from frame: Int, sampleRate: Double, rate: Double) -> Int {
         guard seconds.isFinite, seconds > 0, sampleRate > 0, rate > 0 else { return frame }
+        return frame + frameDelta(seconds: seconds, sampleRate: sampleRate, rate: rate)
+    }
+
+    /// Signed source-frame displacement over `seconds` of host time.
+    public static func frameDelta(seconds: Double, sampleRate: Double, rate: Double) -> Int {
+        guard seconds.isFinite, sampleRate > 0, rate > 0 else { return 0 }
         let advance = seconds * sampleRate * rate
-        guard advance.isFinite else { return frame }
-        let frames = Int(advance.rounded())
-        return frame + frames
+        guard advance.isFinite else { return 0 }
+        return Int(advance.rounded())
+    }
+
+    /// Project a playing deck's source frame across `seconds` of host time,
+    /// respecting loops and multi-segment lead-ins in `schedule`.
+    public static func projectedFrame(
+        secondsAfter seconds: Double,
+        renderedFrames: Int,
+        schedule: [ScheduledSegment],
+        sampleRate: Double,
+        rate: Double
+    ) -> Int {
+        let delta = frameDelta(seconds: seconds, sampleRate: sampleRate, rate: rate)
+        return PlayheadMapper.sourceFrame(renderedFrames: max(0, renderedFrames + delta), schedule: schedule)
     }
 }
 
@@ -124,6 +142,61 @@ public enum SyncClock {
 /// half a follower beat. When the follower is at half or double time there is
 /// more than one such spot per follower beat, and the nearest wins.
 public enum PhaseSync {
+    /// Signed time offset in seconds by which `follower` must move forward to
+    /// share beats with `leader`. Positive means the follower is behind the
+    /// leader (needs to jump forward or speed up); negative means it is ahead.
+    public static func phaseErrorSeconds(
+        follower: SyncDeck,
+        leader: SyncDeck,
+        leaderBeatsPerFollowerBeat: Double
+    ) -> Double {
+        guard follower.bpm > 0, leader.bpm > 0,
+              follower.sampleRate > 0, leader.sampleRate > 0,
+              follower.rate > 0, leader.rate > 0,
+              leaderBeatsPerFollowerBeat > 0,
+              follower.bpm.isFinite, leader.bpm.isFinite,
+              follower.rate.isFinite, leader.rate.isFinite else {
+            return 0
+        }
+
+        let followerGrid = BeatGrid(
+            bpm: follower.bpm,
+            firstDownbeatFrame: follower.firstDownbeatFrame,
+            sampleRate: follower.sampleRate
+        )
+        let leaderGrid = BeatGrid(
+            bpm: leader.bpm,
+            firstDownbeatFrame: leader.firstDownbeatFrame,
+            sampleRate: leader.sampleRate
+        )
+        let followerBeat = followerGrid.exactFramesPerBeat / follower.sampleRate / follower.rate
+        let leaderBeat = leaderGrid.exactFramesPerBeat / leader.sampleRate / leader.rate
+        guard followerBeat > 0, leaderBeat > 0 else { return 0 }
+
+        let followerPos = followerGrid.phase(at: follower.frame) * followerBeat
+        let leaderPos = leaderGrid.phase(at: leader.frame) * leaderBeat
+
+        let slots = max(1, Int(leaderBeatsPerFollowerBeat.rounded()))
+        let quantum = followerBeat / Double(slots)
+        guard quantum > 0 else { return 0 }
+
+        let base = modulo(leaderPos, quantum)
+        var bestDelta = 0.0
+        var bestAbs = Double.greatestFiniteMagnitude
+        for step in 0..<slots {
+            let target = base + Double(step) * quantum
+            var delta = target - followerPos
+            if delta > followerBeat / 2 { delta -= followerBeat }
+            if delta < -followerBeat / 2 { delta += followerBeat }
+            let distance = abs(delta)
+            if distance < bestAbs - 1e-12 {
+                bestAbs = distance
+                bestDelta = delta
+            }
+        }
+        return bestDelta
+    }
+
     public static func alignedFrame(
         follower: SyncDeck,
         leader: SyncDeck,
@@ -140,48 +213,39 @@ public enum PhaseSync {
             return clampedFallback
         }
 
+        let bestDelta = phaseErrorSeconds(
+            follower: follower,
+            leader: leader,
+            leaderBeatsPerFollowerBeat: leaderBeatsPerFollowerBeat
+        )
+        let deltaFrames = Int((bestDelta * follower.sampleRate * follower.rate).rounded())
+        var frame = follower.frame + deltaFrames
+
+        // Keep phase intact when the shortest move lands past the start or end
+        // of the file (e.g. syncing a freshly loaded deck at frame 0 while the
+        // master is in the second half of its beat) by stepping in whole quanta.
         let followerGrid = BeatGrid(
             bpm: follower.bpm,
             firstDownbeatFrame: follower.firstDownbeatFrame,
             sampleRate: follower.sampleRate
         )
-        let leaderGrid = BeatGrid(
-            bpm: leader.bpm,
-            firstDownbeatFrame: leader.firstDownbeatFrame,
-            sampleRate: leader.sampleRate
-        )
-        let followerBeatFrames = followerGrid.framesPerBeat
-        let leaderBeatFrames = leaderGrid.framesPerBeat
-        guard followerBeatFrames > 0, leaderBeatFrames > 0 else { return clampedFallback }
-
-        let followerBeat = Double(followerBeatFrames) / follower.sampleRate / follower.rate
-        let leaderBeat = Double(leaderBeatFrames) / leader.sampleRate / leader.rate
-        guard followerBeat > 0, leaderBeat > 0 else { return clampedFallback }
-
-        let followerPos = Double(framesIntoBeat(follower.frame, grid: followerGrid)) / follower.sampleRate / follower.rate
-        let leaderPos = Double(framesIntoBeat(leader.frame, grid: leaderGrid)) / leader.sampleRate / leader.rate
-
         let slots = max(1, Int(leaderBeatsPerFollowerBeat.rounded()))
-        let quantum = followerBeat / Double(slots)
-        guard quantum > 0 else { return clampedFallback }
-
-        let base = modulo(leaderPos, quantum)
-        var bestDelta = 0.0
-        var bestAbs = Double.greatestFiniteMagnitude
-        for step in 0..<slots {
-            let target = base + Double(step) * quantum
-            var delta = target - followerPos
-            if delta > followerBeat / 2 { delta -= followerBeat }
-            if delta < -followerBeat / 2 { delta += followerBeat }
-            let distance = abs(delta)
-            if distance < bestAbs - 1e-12 {
-                bestAbs = distance
-                bestDelta = delta
+        let quantumFrames = followerGrid.exactFramesPerBeat / Double(slots)
+        if quantumFrames >= 1 {
+            if frame < 0 {
+                let steps = ceil(Double(-frame) / quantumFrames)
+                let candidate = frame + Int((steps * quantumFrames).rounded())
+                if candidate >= 0 && candidate < fileLength {
+                    frame = candidate
+                }
+            } else if frame >= fileLength {
+                let steps = ceil(Double(frame - (fileLength - 1)) / quantumFrames)
+                let candidate = frame - Int((steps * quantumFrames).rounded())
+                if candidate >= 0 && candidate < fileLength {
+                    frame = candidate
+                }
             }
         }
-
-        let deltaFrames = Int((bestDelta * follower.sampleRate * follower.rate).rounded())
-        let frame = follower.frame + deltaFrames
         return min(max(0, frame), fileLength - 1)
     }
 
