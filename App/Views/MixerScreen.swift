@@ -8,7 +8,6 @@ struct MixerScreen: View {
         GeometryReader { geo in
             let height = geo.size.height
             let gap: CGFloat = height < 680 ? 4 : 6
-            let crossfaderHeight = min(46, max(38, height * 0.058))
             VStack(spacing: gap) {
                 HStack(alignment: .top, spacing: 10) {
                     strip(.a)
@@ -16,7 +15,7 @@ struct MixerScreen: View {
                 }
                 .frame(maxHeight: .infinity)
                 wetSliders
-                crossfader(height: crossfaderHeight)
+                crossfader
                 master
             }
             .padding(.horizontal, 12)
@@ -45,15 +44,10 @@ struct MixerScreen: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(id.letter) \(deck.hasTrack ? deck.heardBPMText : "no tempo")")
 
-                HStack(alignment: .top, spacing: 2) {
-                    eqKnob(id, band: .high, title: "Hi", diameter: metrics.knob)
-                    eqKnob(id, band: .mid, title: "Mid", diameter: metrics.knob)
-                }
-                HStack(alignment: .top, spacing: 2) {
-                    eqKnob(id, band: .low, title: "Low", diameter: metrics.knob)
-                    filterKnob(id, diameter: metrics.knob)
-                }
-                Spacer(minLength: 0)
+                eqKnob(id, band: .high, title: "Hi", diameter: metrics.knob)
+                eqKnob(id, band: .mid, title: "Mid", diameter: metrics.knob)
+                eqKnob(id, band: .low, title: "Low", diameter: metrics.knob)
+                filterKnob(id, diameter: metrics.knob)
                 Text("Volume")
                     .paperLabel(size: 10)
                 VerticalFader(
@@ -63,7 +57,7 @@ struct MixerScreen: View {
                     ),
                     label: "\(id.name) volume"
                 )
-                .frame(height: metrics.fader)
+                .frame(maxHeight: .infinity)
                 HStack(spacing: 4) {
                     sendButton("Echo", on: deck.echoSend) { model.setEchoSend(id, !deck.echoSend) }
                     sendButton("Delay", on: deck.delaySend) { model.setDelaySend(id, !deck.delaySend) }
@@ -76,24 +70,26 @@ struct MixerScreen: View {
         .paperCard(radius: 16)
     }
 
-    /// Sizes the strip from the height it is actually given, so the page never scrolls.
-    private func stripMetrics(in height: CGFloat) -> (knob: CGFloat, fader: CGFloat, gap: CGFloat, pad: CGFloat, header: CGFloat, bpm: CGFloat) {
-        let gap: CGFloat = height < 520 ? 2 : 4
-        let pad: CGFloat = height < 520 ? 6 : 8
-        let header: CGFloat = height < 520 ? 18 : 20
-        let bpm: CGFloat = height < 520 ? 13 : 15
-        let fixed = header + 14 + 24 + pad * 2 + gap * 5
-        let flex = max(90, height - fixed)
-        var knob = min(42, max(26, (flex - 96) / 3.6))
-        var fader = flex - (74 + 2 * knob)
-        if fader > 132 {
-            fader = 132
+    /// Knob diameter for a vertical Hi / Mid / Low / Filter column. The volume
+    /// fader then takes whatever height is left, so the strip stays full and
+    /// the page never scrolls.
+    private func stripMetrics(in height: CGFloat) -> (knob: CGFloat, gap: CGFloat, pad: CGFloat, header: CGFloat, bpm: CGFloat) {
+        let tight = height < 540
+        let gap: CGFloat = tight ? 2 : 3
+        let pad: CGFloat = tight ? 6 : 8
+        let header: CGFloat = tight ? 18 : 20
+        let bpm: CGFloat = tight ? 13 : 15
+        let chrome = (header + 6) + 14 + 24 + pad * 2 + gap * 7
+        let flex = max(80, height - chrome)
+        let faderShare = min(max(52, flex * 0.30), flex * 0.40)
+        let rowChrome: CGFloat = 30
+        var knob = (flex - faderShare) / 4 - rowChrome
+        knob = min(46, max(22, knob))
+        let fader = flex - 4 * (rowChrome + knob)
+        if fader < 44 {
+            knob = max(20, knob - (44 - fader) / 4)
         }
-        if fader < 40 {
-            knob = max(26, knob - (40 - fader) / 2)
-            fader = max(34, flex - (74 + 2 * knob))
-        }
-        return (knob, fader, gap, pad, header, bpm)
+        return (knob, gap, pad, header, bpm)
     }
 
     private func eqKnob(_ id: DeckID, band: EQBand, title: String, diameter: CGFloat) -> some View {
@@ -185,18 +181,15 @@ struct MixerScreen: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func crossfader(height: CGFloat) -> some View {
+    private var crossfader: some View {
         HStack(spacing: 10) {
             Text("A")
                 .paperLabel(size: 10)
                 .frame(width: 52, alignment: .leading)
-            CrossfaderControl(
-                value: Binding(
-                    get: { model.crossfader },
-                    set: { model.setCrossfader($0) }
-                ),
-                height: height
-            )
+            CrossfaderControl(value: Binding(
+                get: { model.crossfader },
+                set: { model.setCrossfader($0) }
+            ))
             Text("B")
                 .paperLabel(size: 10)
         }
@@ -383,19 +376,22 @@ struct MasterFader: View {
     @Binding var value: Double
     var name: String = "Master volume"
 
+    static let thumbWidth: CGFloat = 22
+    static let thumbHeight: CGFloat = 16
+    static let rowHeight: CGFloat = 28
+
     var body: some View {
         GeometryReader { geo in
-            let thumbWidth: CGFloat = 22
-            let travel = max(geo.size.width - thumbWidth, 1)
+            let travel = max(geo.size.width - Self.thumbWidth, 1)
             let x = CGFloat(min(1, max(0, value))) * travel
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(Theme.recess)
                     .frame(height: 4)
-                    .padding(.horizontal, thumbWidth / 2)
+                    .padding(.horizontal, Self.thumbWidth / 2)
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(Theme.ink)
-                    .frame(width: thumbWidth, height: 16)
+                    .frame(width: Self.thumbWidth, height: Self.thumbHeight)
                     .offset(x: x)
             }
             .frame(maxHeight: .infinity)
@@ -403,12 +399,12 @@ struct MasterFader: View {
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
-                        let next = (gesture.location.x - thumbWidth / 2) / travel
+                        let next = (gesture.location.x - Self.thumbWidth / 2) / travel
                         value = min(1, max(0, next))
                     }
             )
         }
-        .frame(height: 28)
+        .frame(height: Self.rowHeight)
         .accessibilityElement()
         .accessibilityLabel(name)
         .accessibilityValue("\(Int((min(1, max(0, value)) * 100).rounded())) percent")
@@ -424,23 +420,20 @@ struct MasterFader: View {
 
 struct CrossfaderControl: View {
     @Binding var value: Double
-    var height: CGFloat = 44
 
     var body: some View {
         GeometryReader { geo in
-            let knob = min(40, max(28, height - 6))
-            let width = max(geo.size.width, 1)
-            let travel = max(width - knob, 1)
+            let thumb = MasterFader.thumbWidth
+            let travel = max(geo.size.width - thumb, 1)
             let x = CGFloat(min(1, max(0, value))) * travel
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(Theme.recess)
-                    .frame(height: 5)
-                    .padding(.horizontal, knob / 2)
-                Circle()
+                    .frame(height: 4)
+                    .padding(.horizontal, thumb / 2)
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(Theme.ink)
-                    .frame(width: knob, height: knob)
-                    .shadow(color: Color.black.opacity(0.16), radius: 4, y: 2)
+                    .frame(width: thumb, height: MasterFader.thumbHeight)
                     .offset(x: x)
             }
             .frame(maxHeight: .infinity)
@@ -448,7 +441,7 @@ struct CrossfaderControl: View {
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
-                        let next = (gesture.location.x - knob / 2) / travel
+                        let next = (gesture.location.x - thumb / 2) / travel
                         value = min(1, max(0, next))
                     }
                     .onEnded { _ in
@@ -459,7 +452,7 @@ struct CrossfaderControl: View {
                     }
             )
         }
-        .frame(height: height)
+        .frame(height: MasterFader.rowHeight)
         .accessibilityElement()
         .accessibilityLabel("Crossfader")
         .accessibilityValue(value < 0.46 ? "Deck A" : value > 0.54 ? "Deck B" : "Center")
