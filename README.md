@@ -80,7 +80,7 @@ On a Mac, use the `swift` that comes with Xcode (`xcode-select` pointed at Xcode
 
 This copy was checked with `swift test` on Linux. Xcode and the iOS SDK are not available here, so the app target, `AVAudioEngine`, the file picker, and background audio were not compiled or heard. On the phone, in this order:
 
-1. Install, trust the developer certificate, and confirm t0 opens. The icon is a charcoal record on paper.
+1. Install, trust the developer certificate, and confirm t0 opens. The icon is a lowercase t0 in LED segments on cream, with an orange slash through the zero. The same mark sits at the top left of the app.
 2. On page A, load one song and play it through the phone speaker.
 3. On page B, load a second song. On Mix, move both channel volumes. Both songs should come out of the same speaker, and either fader at the bottom should silence that deck. Turn Low down on A and confirm the bass drops. Double-tap that knob and confirm the bass comes back. The meters on the outer edges of the strips should move with the music and ignore the channel fader. The return sliders are labeled Echo and Delay.
 4. On FX, put Delay on FX1. Echo should leave that slot, the Mix slider should say Delay, and the return should dip instead of clicking. Leave the app and come back. The assignment should still be there.
