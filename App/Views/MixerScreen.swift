@@ -45,6 +45,7 @@ struct MixerScreen: View {
             eqKnob(id, band: .high, title: "Hi", diameter: knob)
             eqKnob(id, band: .mid, title: "Mid", diameter: knob)
             eqKnob(id, band: .low, title: "Low", diameter: knob)
+            filterKnob(id, diameter: knob)
 
             Text("Volume")
                 .paperLabel(size: 10)
@@ -75,10 +76,77 @@ struct MixerScreen: View {
                 set: { model.setEQ(id, band: band, gain: ChannelEQ.gain(forPosition: $0)) }
             ),
             title: title,
+            valueText: eqReadout(model.state(id).gain(band)),
             diameter: diameter,
             accessibilityName: "\(id.name) \(title)",
             onReset: { model.resetEQ(id, band: band) }
         )
+    }
+
+    private func filterKnob(_ id: DeckID, diameter: CGFloat) -> some View {
+        let deck = model.state(id)
+        return VStack(spacing: 2) {
+            HStack(spacing: 4) {
+                Text("Filter")
+                    .paperLabel(size: 10)
+                Spacer(minLength: 0)
+                Button {
+                    Haptics.tap()
+                    model.setFilterEnabled(id, !deck.filterEnabled)
+                } label: {
+                    Text("On")
+                        .font(.system(size: 9, weight: .semibold))
+                        .tracking(0.6)
+                        .textCase(.uppercase)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .foregroundStyle(deck.filterEnabled ? Color.white : Theme.ink)
+                        .background(deck.filterEnabled ? Theme.accent : Theme.recess, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(id.name) filter")
+                .accessibilityAddTraits(deck.filterEnabled ? .isSelected : [])
+            }
+            EQKnob(
+                position: Binding(
+                    get: { model.state(id).filterPosition },
+                    set: { model.setFilter(id, position: $0) }
+                ),
+                title: "",
+                valueText: filterReadout(model.state(id)),
+                diameter: diameter,
+                showsTitle: false,
+                accessibilityName: "\(id.name) filter",
+                onReset: { model.resetFilter(id) }
+            )
+        }
+    }
+
+    private func eqReadout(_ gain: Double) -> String {
+        if gain <= -60 { return "KILL" }
+        if abs(gain) < 0.4 { return "0" }
+        let rounded = Int(gain.rounded())
+        return rounded > 0 ? "+\(rounded)" : "\(rounded)"
+    }
+
+    private func filterReadout(_ deck: DeckState) -> String {
+        guard deck.filterEnabled else { return "OFF" }
+        let curve = ChannelFilter.curve(forPosition: deck.filterPosition)
+        switch curve.side {
+        case .bypass:
+            return "OFF"
+        case .lowPass:
+            return "LP \(frequencyText(curve.cutoffHz))"
+        case .highPass:
+            return "HP \(frequencyText(curve.cutoffHz))"
+        }
+    }
+
+    private func frequencyText(_ hz: Double) -> String {
+        if hz >= 1_000 {
+            return String(format: "%.1fk", hz / 1_000)
+        }
+        return String(format: "%.0f", hz)
     }
 
     private func sendButton(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
@@ -117,21 +185,16 @@ struct MixerScreen: View {
     }
 
     private var crossfader: some View {
-        VStack(spacing: 4) {
-            Text("Crossfader")
-                .paperLabel()
-            HStack(spacing: 10) {
-                Text("A")
-                    .font(Theme.display(14, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                CrossfaderControl(value: Binding(
-                    get: { model.crossfader },
-                    set: { model.setCrossfader($0) }
-                ))
-                Text("B")
-                    .font(Theme.display(14, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-            }
+        HStack(spacing: 10) {
+            Text("A")
+                .paperLabel(size: 10)
+                .frame(width: 52, alignment: .leading)
+            CrossfaderControl(value: Binding(
+                get: { model.crossfader },
+                set: { model.setCrossfader($0) }
+            ))
+            Text("B")
+                .paperLabel(size: 10)
         }
     }
 
@@ -169,16 +232,23 @@ struct PlayingMark: View {
 struct EQKnob: View {
     @Binding var position: Double
     var title: String
+    var valueText: String
     var diameter: CGFloat
+    var showsTitle = true
     var accessibilityName: String
     var onReset: () -> Void
 
+    /// Full travel of the knob, in points. Up is boost, down is cut.
+    private let travel: CGFloat = 180
     @State private var dragOrigin: Double?
+    @State private var heldDetent = false
 
     var body: some View {
-        VStack(spacing: 3) {
-            Text(title)
-                .paperLabel(size: 10)
+        VStack(spacing: 2) {
+            if showsTitle {
+                Text(title)
+                    .paperLabel(size: 10)
+            }
             ZStack {
                 Circle()
                     .fill(Theme.ink)
@@ -190,44 +260,60 @@ struct EQKnob: View {
                     .rotationEffect(.degrees((position - 0.5) * 270))
             }
             .frame(width: diameter, height: diameter)
-            .contentShape(Circle())
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 8)
-                    .onChanged { value in
-                        if dragOrigin == nil { dragOrigin = position }
-                        let next = (dragOrigin ?? position) - Double(value.translation.height) / 120
-                        position = min(1, max(0, next))
-                    }
-                    .onEnded { _ in dragOrigin = nil }
-            )
-            .simultaneousGesture(
-                TapGesture(count: 2).onEnded {
-                    dragOrigin = nil
-                    onReset()
-                    Haptics.tap()
-                }
-            )
+            Text(valueText)
+                .font(.system(size: 9, weight: .medium).monospacedDigit())
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(height: 11)
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { value in
+                    if dragOrigin == nil { dragOrigin = position }
+                    var next = (dragOrigin ?? position) - Double(value.translation.height) / Double(travel)
+                    next = min(1, max(0, next))
+                    if abs(next - 0.5) < 0.03 {
+                        if !heldDetent {
+                            heldDetent = true
+                            Haptics.tap(.soft)
+                        }
+                        next = 0.5
+                    } else if abs(next - 0.5) > 0.05 {
+                        heldDetent = false
+                    }
+                    position = next
+                }
+                .onEnded { _ in
+                    dragOrigin = nil
+                    if abs(position - 0.5) < 0.045 {
+                        position = 0.5
+                    }
+                    heldDetent = false
+                }
+        )
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded {
+                dragOrigin = nil
+                heldDetent = false
+                onReset()
+                Haptics.tap()
+            }
+        )
         .accessibilityElement()
         .accessibilityLabel(accessibilityName)
-        .accessibilityValue(decibelValue)
-        .accessibilityHint("Double tap to reset to zero decibels")
+        .accessibilityValue(valueText)
+        .accessibilityHint("Drag up or down. Double tap to reset to center.")
         .accessibilityAdjustableAction { direction in
-            let gain = ChannelEQ.gain(forPosition: position)
             switch direction {
-            case .increment:
-                position = ChannelEQ.position(forGain: gain + 1)
-            case .decrement:
-                position = ChannelEQ.position(forGain: gain - 1)
-            default:
-                break
+            case .increment: position = min(1, position + 0.04)
+            case .decrement: position = max(0, position - 0.04)
+            default: break
             }
         }
-    }
-
-    private var decibelValue: String {
-        let rounded = Int(ChannelEQ.gain(forPosition: position).rounded())
-        return "\(rounded) decibels"
     }
 }
 

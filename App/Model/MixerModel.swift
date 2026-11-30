@@ -54,6 +54,8 @@ final class MixerModel: ObservableObject {
             pushGains()
             pushEQ(.a)
             pushEQ(.b)
+            pushFilter(.a)
+            pushFilter(.b)
             pushSends()
             pushEffectLevels()
             pushEffectClock(force: true)
@@ -217,6 +219,21 @@ final class MixerModel: ObservableObject {
 
     func resetEQ(_ id: DeckID, band: EQBand) {
         setEQ(id, band: band, gain: ChannelEQ.unityGainDB)
+    }
+
+    func setFilter(_ id: DeckID, position: Double) {
+        let clamped = min(1, max(0, position))
+        update(id) { $0.filterPosition = clamped }
+        pushFilter(id)
+    }
+
+    func setFilterEnabled(_ id: DeckID, _ enabled: Bool) {
+        update(id) { $0.filterEnabled = enabled }
+        pushFilter(id)
+    }
+
+    func resetFilter(_ id: DeckID) {
+        setFilter(id, position: ChannelFilter.centerPosition)
     }
 
     func setEchoSend(_ id: DeckID, _ enabled: Bool) {
@@ -626,6 +643,11 @@ final class MixerModel: ObservableObject {
     private func pushEQ(_ id: DeckID) {
         let deck = state(id)
         audio?.setEQ(id, low: deck.lowGain, mid: deck.midGain, high: deck.highGain)
+    }
+
+    private func pushFilter(_ id: DeckID) {
+        let deck = state(id)
+        audio?.setFilter(id, position: deck.filterPosition, enabled: deck.filterEnabled)
     }
 
     private func pushGains() {

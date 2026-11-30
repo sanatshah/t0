@@ -4,12 +4,20 @@ import Foundation
 import MediaPlayer
 import UIKit
 
-/// Each deck is player → time pitch → EQ → fader → main mix (dry).
-/// The fader also fans out, post-fader, into per-deck send mixers for echo
-/// and delay. Those sends sum into one effect each, and the effect returns
-/// land on later buses of the main mix. Nothing feeds an effect back into a
-/// deck, so the graph has no cycle. Turning a send down stops new audio from
-/// entering that effect; the unit itself keeps running, so the tail rings out.
+private struct FilterSmooth {
+    var side: ChannelFilter.Side = .bypass
+    var cutoff = 1_000.0
+    var resonance = 0.0
+    var bandwidth = ChannelFilter.resonanceBandwidth
+}
+
+/// Each deck is player → time pitch → EQ → filter → fader → main mix (dry).
+/// The filter sits before the fader, so it is in the post-fader echo and delay
+/// sends too. The fader fans out into per-deck send mixers. Those sends sum
+/// into one effect each, and the effect returns land on later buses of the
+/// main mix. Nothing feeds an effect back into a deck, so the graph has no
+/// cycle. Turning a send down stops new audio from entering that effect; the
+/// unit itself keeps running, so the tail rings out.
 /// Whatever route iOS is using — phone, wired, Bluetooth — is the only output.
 final class MixerEngine {
     static let sampleRate: Double = 44_100
@@ -24,6 +32,9 @@ final class MixerEngine {
     /// Tone control sits before the deck fader, so a cut is not undone by the volume.
     let eqA = AVAudioUnitEQ(numberOfBands: 3)
     let eqB = AVAudioUnitEQ(numberOfBands: 3)
+    /// Xone-style filter: two poles each way, plus a resonance peak. Bypassed at center.
+    let filterA = AVAudioUnitEQ(numberOfBands: 5)
+    let filterB = AVAudioUnitEQ(numberOfBands: 5)
     let faderA = AVAudioMixerNode()
     let faderB = AVAudioMixerNode()
     /// One mixer per send so a channel can leave the effect without cutting the other channel or the tail.
@@ -59,6 +70,15 @@ final class MixerEngine {
     private var delaySendOn = (a: false, b: false)
     private var echoWetLevel: Float = 0.45
     private var delayWetLevel: Float = 0.45
+    private var smoothTimer: Timer?
+    private var eqTargetA = (low: 0.0, mid: 0.0, high: 0.0)
+    private var eqTargetB = (low: 0.0, mid: 0.0, high: 0.0)
+    private var eqNowA = (low: 0.0, mid: 0.0, high: 0.0)
+    private var eqNowB = (low: 0.0, mid: 0.0, high: 0.0)
+    private var filterGoalA = (position: ChannelFilter.centerPosition, enabled: true)
+    private var filterGoalB = (position: ChannelFilter.centerPosition, enabled: true)
+    private var filterNowA = FilterSmooth()
+    private var filterNowB = FilterSmooth()
 
     init() throws {
         try session.setCategory(.playback, mode: .default, options: [])
@@ -69,6 +89,8 @@ final class MixerEngine {
         pitchB.pitch = 0
         configure(eqA)
         configure(eqB)
+        configureFilter(filterA)
+        configureFilter(filterB)
         configureEcho(echo)
         configureDelay(delay)
         engine.attach(playerA)
@@ -77,6 +99,8 @@ final class MixerEngine {
         engine.attach(pitchB)
         engine.attach(eqA)
         engine.attach(eqB)
+        engine.attach(filterA)
+        engine.attach(filterB)
         engine.attach(faderA)
         engine.attach(faderB)
         engine.attach(echoSendA)
@@ -96,11 +120,16 @@ final class MixerEngine {
         connect(format)
         engine.prepare()
         try engine.start()
+        startSmoothing()
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(handleInterruption), name: AVAudioSession.interruptionNotification, object: session)
         center.addObserver(self, selector: #selector(handleRouteChange), name: AVAudioSession.routeChangeNotification, object: session)
         installRemoteCommands()
+    }
+
+    deinit {
+        smoothTimer?.invalidate()
     }
 
     func attach(deck: DeckID, url: URL, frameCount: Int) throws {
@@ -221,12 +250,27 @@ final class MixerEngine {
         mix.outputVolume = gains.master
     }
 
-    /// Shelf and mid gains in decibels, already in the −26…+6 range the knobs use.
+    /// Shelf and mid gains in decibels. Applied on a short ramp so the bands don't zipper.
     func setEQ(_ deck: DeckID, low: Double, mid: Double, high: Double) {
-        let unit = eq(deck)
-        unit.bands[0].gain = Float(ChannelEQ.clamped(low))
-        unit.bands[1].gain = Float(ChannelEQ.clamped(mid))
-        unit.bands[2].gain = Float(ChannelEQ.clamped(high))
+        let target = (
+            low: ChannelEQ.clamped(low),
+            mid: ChannelEQ.clamped(mid),
+            high: ChannelEQ.clamped(high)
+        )
+        switch deck {
+        case .a: eqTargetA = target
+        case .b: eqTargetB = target
+        }
+    }
+
+    /// `position` 0 is full low-pass, 0.5 is bypass, 1 is full high-pass.
+    /// `enabled` is the channel's filter-assign switch. Off is fully bypassed.
+    func setFilter(_ deck: DeckID, position: Double, enabled: Bool) {
+        let goal = (position: min(1, max(0, position)), enabled: enabled)
+        switch deck {
+        case .a: filterGoalA = goal
+        case .b: filterGoalB = goal
+        }
     }
 
     func setEchoSend(_ deck: DeckID, enabled: Bool) {
@@ -286,7 +330,8 @@ final class MixerEngine {
     private func connect(_ format: AVAudioFormat) {
         engine.connect(playerA, to: pitchA, format: format)
         engine.connect(pitchA, to: eqA, format: format)
-        engine.connect(eqA, to: faderA, format: format)
+        engine.connect(eqA, to: filterA, format: format)
+        engine.connect(filterA, to: faderA, format: format)
         engine.connect(faderA, to: [
             AVAudioConnectionPoint(node: mix, bus: 0),
             AVAudioConnectionPoint(node: echoSendA, bus: 0),
@@ -295,7 +340,8 @@ final class MixerEngine {
 
         engine.connect(playerB, to: pitchB, format: format)
         engine.connect(pitchB, to: eqB, format: format)
-        engine.connect(eqB, to: faderB, format: format)
+        engine.connect(eqB, to: filterB, format: format)
+        engine.connect(filterB, to: faderB, format: format)
         engine.connect(faderB, to: [
             AVAudioConnectionPoint(node: mix, bus: 1),
             AVAudioConnectionPoint(node: echoSendB, bus: 0),
@@ -366,6 +412,125 @@ final class MixerEngine {
         high.bypass = false
     }
 
+    /// Two low-pass poles and two high-pass poles, plus one resonance peak.
+    /// Everything starts bypassed so center (and filter-assign off) is transparent.
+    private func configureFilter(_ unit: AVAudioUnitEQ) {
+        unit.globalGain = 0
+        for index in 0..<2 {
+            let band = unit.bands[index]
+            band.filterType = .lowPass
+            band.frequency = 1_000
+            band.bandwidth = 1
+            band.gain = 0
+            band.bypass = true
+        }
+        for index in 2..<4 {
+            let band = unit.bands[index]
+            band.filterType = .highPass
+            band.frequency = 1_000
+            band.bandwidth = 1
+            band.gain = 0
+            band.bypass = true
+        }
+        let peak = unit.bands[4]
+        peak.filterType = .parametric
+        peak.frequency = 1_000
+        peak.bandwidth = Float(ChannelFilter.resonanceBandwidth)
+        peak.gain = 0
+        peak.bypass = true
+    }
+
+    private func startSmoothing() {
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            self?.stepSmoothing()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        smoothTimer = timer
+    }
+
+    /// Glide EQ gains and filter cutoff toward the knobs. Mode changes (bypass,
+    /// low-pass, high-pass) apply immediately so the center detent is silent.
+    private func stepSmoothing() {
+        glideEQ(&eqNowA, toward: eqTargetA)
+        glideEQ(&eqNowB, toward: eqTargetB)
+        writeEQ(eqA, gains: eqNowA)
+        writeEQ(eqB, gains: eqNowB)
+        glideFilter(&filterNowA, toward: filterGoalA)
+        glideFilter(&filterNowB, toward: filterGoalB)
+        writeFilter(filterA, state: filterNowA)
+        writeFilter(filterB, state: filterNowB)
+    }
+
+    private func glideEQ(_ now: inout (low: Double, mid: Double, high: Double), toward target: (low: Double, mid: Double, high: Double)) {
+        approach(&now.low, target.low)
+        approach(&now.mid, target.mid)
+        approach(&now.high, target.high)
+    }
+
+    private func glideFilter(_ now: inout FilterSmooth, toward goal: (position: Double, enabled: Bool)) {
+        let curve = goal.enabled
+            ? ChannelFilter.curve(forPosition: goal.position)
+            : ChannelFilter.curve(forPosition: ChannelFilter.centerPosition)
+        if curve.side != now.side {
+            now.side = curve.side
+            now.cutoff = curve.cutoffHz
+        } else {
+            approachLog(&now.cutoff, curve.cutoffHz)
+        }
+        approach(&now.resonance, curve.resonanceGainDB)
+        now.bandwidth = curve.resonanceBandwidth
+    }
+
+    private func writeEQ(_ unit: AVAudioUnitEQ, gains: (low: Double, mid: Double, high: Double)) {
+        unit.globalGain = 0
+        let values = [gains.low, gains.mid, gains.high]
+        for index in 0..<3 {
+            let band = unit.bands[index]
+            band.bypass = false
+            band.gain = Float(values[index])
+        }
+    }
+
+    private func writeFilter(_ unit: AVAudioUnitEQ, state: FilterSmooth) {
+        unit.globalGain = 0
+        let lowPass = state.side == .lowPass
+        let highPass = state.side == .highPass
+        let hz = Float(min(20_000, max(20, state.cutoff)))
+        for index in 0..<2 {
+            let band = unit.bands[index]
+            band.frequency = hz
+            band.bandwidth = 1
+            band.bypass = !lowPass
+        }
+        for index in 2..<4 {
+            let band = unit.bands[index]
+            band.frequency = hz
+            band.bandwidth = 1
+            band.bypass = !highPass
+        }
+        let peak = unit.bands[4]
+        peak.frequency = hz
+        peak.bandwidth = Float(state.bandwidth)
+        peak.gain = Float(state.resonance)
+        peak.bypass = state.side == .bypass || state.resonance < 0.2
+    }
+
+    private func approach(_ value: inout Double, _ target: Double) {
+        value += (target - value) * 0.38
+        if abs(target - value) < 0.04 { value = target }
+    }
+
+    private func approachLog(_ value: inout Double, _ target: Double) {
+        let safeTarget = max(target, 1)
+        let safeValue = max(value, 1)
+        let next = exp(log(safeValue) + (log(safeTarget) - log(safeValue)) * 0.38)
+        if abs(next - safeTarget) / safeTarget < 0.012 {
+            value = safeTarget
+        } else {
+            value = next
+        }
+    }
+
     private func adopt(_ format: AVAudioFormat) throws {
         if let connectedFormat,
            connectedFormat.sampleRate == format.sampleRate,
@@ -382,6 +547,8 @@ final class MixerEngine {
         engine.disconnectNodeOutput(pitchB)
         engine.disconnectNodeOutput(eqA)
         engine.disconnectNodeOutput(eqB)
+        engine.disconnectNodeOutput(filterA)
+        engine.disconnectNodeOutput(filterB)
         engine.disconnectNodeOutput(faderA)
         engine.disconnectNodeOutput(faderB)
         engine.disconnectNodeOutput(echoSendA)
