@@ -31,6 +31,10 @@ struct DeckState {
     /// Post-fader sends. Off stops new audio into the effect; it does not clear the tail.
     var echoSend = false
     var delaySend = false
+    /// 0 is full low-pass, 0.5 is bypass, 1 is full high-pass.
+    var filterPosition = ChannelFilter.centerPosition
+    /// Xone-style filter assign. Off takes the filter out of the circuit.
+    var filterEnabled = true
     var activeLoopBeats: Int?
     var loop: SampleRange?
     var cueFrame: Int?
