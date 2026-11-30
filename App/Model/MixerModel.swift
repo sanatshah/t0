@@ -162,7 +162,7 @@ final class MixerModel: ObservableObject {
         seek(id, toFrame: frame)
     }
 
-    func seek(_ id: DeckID, toFrame frame: Int) {
+    func seek(_ id: DeckID, toFrame frame: Int, startAtHostTime: UInt64? = nil) {
         var deck = state(id)
         guard deck.hasTrack else { return }
         let clamped = min(max(0, frame), deck.frameCount - 1)
@@ -176,7 +176,7 @@ final class MixerModel: ObservableObject {
         }
         write(deck, to: id)
         do {
-            try transport(id, playing: deck.isPlaying)
+            try transport(id, playing: deck.isPlaying, startAtHostTime: startAtHostTime)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -464,7 +464,7 @@ final class MixerModel: ObservableObject {
         pushEffectClock(force: false)
     }
 
-    private func transport(_ id: DeckID, playing: Bool) throws {
+    private func transport(_ id: DeckID, playing: Bool, startAtHostTime: UInt64? = nil) throws {
         let deck = state(id)
         transportLock = true
         defer { transportLock = false }
@@ -473,7 +473,8 @@ final class MixerModel: ObservableObject {
             frame: deck.playhead,
             loop: deck.loop,
             playing: playing,
-            rate: deck.playbackRate
+            rate: deck.playbackRate,
+            startAtHostTime: startAtHostTime
         )
         queued[id] = true
     }
@@ -487,7 +488,23 @@ final class MixerModel: ObservableObject {
         guard let slaveGrid = slave.beatGrid, let masterGrid = master.beatGrid else { return false }
         capturePlayhead(id, into: &slave)
         var masterFrame = master.playhead
-        if master.isPlaying, let live = audio?.playhead(tempoMaster) {
+        var startHost: UInt64?
+        if master.isPlaying, let mark = audio?.renderMark(tempoMaster) {
+            masterFrame = mark.frame
+            // A playing follower is stopped and queued. Aim it at the leader
+            // sample that will be coming out of the speakers when this one does.
+            if slave.isPlaying {
+                let skew = (audio?.playbackLatency(id) ?? 0) - (audio?.playbackLatency(tempoMaster) ?? 0)
+                let ahead = SyncClock.scheduleLead + skew
+                masterFrame = SyncClock.frame(
+                    secondsAfter: ahead,
+                    from: mark.frame,
+                    sampleRate: masterGrid.sampleRate,
+                    rate: max(master.playbackRate, 0.0001)
+                )
+                startHost = audio?.hostTime(secondsAfter: SyncClock.scheduleLead, from: mark.hostTime)
+            }
+        } else if master.isPlaying, let live = audio?.playhead(tempoMaster) {
             masterFrame = live
         }
         write(slave, to: id)
@@ -519,25 +536,10 @@ final class MixerModel: ObservableObject {
         case .lock(let lock):
             clearSyncNote(id)
             update(id) { $0.playbackRate = lock.rate }
-            do {
-                try requireEngine().setPlaybackRate(id, rate: lock.rate)
-            } catch {
-                errorMessage = error.localizedDescription
-                return false
-            }
-            if abs(lock.alignedFrame - state(id).playhead) > 1 {
-                let already = aligning
-                aligning = true
-                seek(id, toFrame: lock.alignedFrame)
-                if !already { aligning = false }
-            } else if state(id).isPlaying {
-                do {
-                    try transport(id, playing: true)
-                } catch {
-                    errorMessage = error.localizedDescription
-                    return false
-                }
-            }
+            let already = aligning
+            aligning = true
+            seek(id, toFrame: lock.alignedFrame, startAtHostTime: state(id).isPlaying ? startHost : nil)
+            if !already { aligning = false }
             return true
         }
     }

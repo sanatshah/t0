@@ -51,6 +51,30 @@ final class BeatAnalysisTests: XCTestCase {
         XCTAssertNil(BeatAnalysis.detect(samples: [], sampleRate: 44_100))
     }
 
+    func testAnchorStaysWithinTenMillisecondsAcrossOffsetsIntrosAndHats() {
+        let sampleRate = 44_100.0
+        let limit = Int(sampleRate * 0.010)
+        let offsets = [0.0, 0.013, 0.081, 0.2, 0.41, 0.55]
+        for bpm in [90.0, 120.0, 128.0, 174.0] {
+            for seconds in offsets {
+                let downbeat = Int((seconds * sampleRate).rounded())
+                let plain = renderKicks(bpm: bpm, sampleRate: sampleRate, firstFrame: downbeat, bars: 8)
+                expectAnchor(plain, sampleRate: sampleRate, bpm: bpm, downbeat: downbeat, limit: limit)
+                var hatted = plain
+                let beatFrames = 60.0 / bpm * sampleRate
+                let beats = 8 * 4
+                for beat in 0..<beats {
+                    let kick = downbeat + Int((Double(beat) * beatFrames).rounded())
+                    addHat(&hatted, at: kick + Int((beatFrames * 0.5).rounded()), sampleRate: sampleRate)
+                }
+                expectAnchor(hatted, sampleRate: sampleRate, bpm: bpm, downbeat: downbeat, limit: limit)
+            }
+        }
+        let slowAt = Int(0.25 * sampleRate)
+        let slow = renderSlowKicks(bpm: 120, sampleRate: sampleRate, firstFrame: slowAt, bars: 8)
+        expectAnchor(slow, sampleRate: sampleRate, bpm: 120, downbeat: slowAt, limit: limit)
+    }
+
     func testLeadingClickDoesNotStealTheDownbeat() {
         let sampleRate = 44_100.0
         let downbeat = Int(sampleRate * 0.5)
@@ -72,6 +96,32 @@ final class BeatAnalysisTests: XCTestCase {
             samples[index] = Float(Int64(bitPattern: state) % 10_000) / 10_000 - 0.5
         }
         XCTAssertNil(BeatAnalysis.detect(samples: samples, sampleRate: 44_100))
+    }
+
+    private func expectAnchor(
+        _ samples: [Float],
+        sampleRate: Double,
+        bpm: Double,
+        downbeat: Int,
+        limit: Int,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        guard let result = BeatAnalysis.detect(samples: samples, sampleRate: sampleRate) else {
+            XCTFail("no detection for \(bpm) at \(downbeat)", file: file, line: line)
+            return
+        }
+        let beat = max(1, Int((60.0 / bpm * sampleRate).rounded()))
+        let delta = result.firstDownbeatFrame - downbeat
+        let wrapped = abs(delta) % beat
+        let error = min(wrapped, beat - wrapped)
+        XCTAssertLessThan(
+            error,
+            limit,
+            "anchor \(result.firstDownbeatFrame) vs \(downbeat) (\(Double(error) / sampleRate * 1000) ms), bpm \(result.bpm)",
+            file: file,
+            line: line
+        )
     }
 
     private func expectTempo(
@@ -124,5 +174,35 @@ final class BeatAnalysisTests: XCTestCase {
             }
         }
         return samples
+    }
+
+    private func renderSlowKicks(bpm: Double, sampleRate: Double, firstFrame: Int, bars: Int) -> [Float] {
+        let beatFrames = 60.0 / bpm * sampleRate
+        let totalBeats = bars * 4
+        let clickLength = Int(sampleRate * 0.08)
+        let count = firstFrame + Int(beatFrames * Double(totalBeats)) + clickLength
+        var samples = [Float](repeating: 0, count: count)
+        for beat in 0..<totalBeats {
+            let at = firstFrame + Int((Double(beat) * beatFrames).rounded())
+            for index in 0..<clickLength where at + index < samples.count {
+                let time = Float(index) / Float(sampleRate)
+                let attack: Float = min(1, time / 0.008)
+                samples[at + index] += attack * exp(-time * 28) * sin(2 * Float.pi * 55 * time) * 0.9
+            }
+        }
+        return samples
+    }
+
+    private func addHat(_ samples: inout [Float], at: Int, sampleRate: Double) {
+        let length = Int(sampleRate * 0.012)
+        var state = UInt64(bitPattern: Int64(at)) &* 0x9E3779B97F4A7C15
+        for index in 0..<length {
+            let frame = at + index
+            guard frame >= 0, frame < samples.count else { continue }
+            state = state &* 6364136223846793005 &+ 1
+            let noise = Float(Int64(bitPattern: state % 2000)) / 1000 - 1
+            let time = Float(index) / Float(sampleRate)
+            samples[frame] += noise * exp(-time * 180) * 0.85
+        }
     }
 }
