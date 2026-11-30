@@ -254,7 +254,7 @@ final class MixerEngine {
         playerB.volume = 1
         faderA.outputVolume = gains.deckA
         faderB.outputVolume = gains.deckB
-        mix.outputVolume = gains.master
+        mix.outputVolume = 1
     }
 
     /// Shelf and mid gains in decibels. Applied on a short ramp so the bands don't zipper.
@@ -322,8 +322,8 @@ final class MixerEngine {
     }
 
     /// `ramp` ducks the return, changes the slot's tone, then brings the return back.
-    /// Pass false at launch, before anything is playing.
-    func setFXKind(_ slot: FXSlotID, _ kind: EffectKind, ramp: Bool) {
+    /// Nil clears the slot and leaves the return down. Pass false at launch.
+    func setFXKind(_ slot: FXSlotID, _ kind: EffectKind?, ramp: Bool) {
         switch slot {
         case .fx1:
             updateKind(kind, ramp: &fx1Ramp, unit: echo, returnNode: echoReturn, animated: ramp)
@@ -396,40 +396,56 @@ final class MixerEngine {
         delaySendA.outputVolume = delaySendOn.a ? 1 : 0
         delaySendB.outputVolume = delaySendOn.b ? 1 : 0
         if fx1Ramp.phase == .idle {
-            fx1Ramp.gain = fx1Ramp.wet
+            fx1Ramp.gain = fx1Ramp.kind == nil ? 0 : fx1Ramp.wet
             echoReturn.outputVolume = fx1Ramp.gain
         }
         if fx2Ramp.phase == .idle {
-            fx2Ramp.gain = fx2Ramp.wet
+            fx2Ramp.gain = fx2Ramp.kind == nil ? 0 : fx2Ramp.wet
             delayReturn.outputVolume = fx2Ramp.gain
         }
     }
 
     private func updateKind(
-        _ kind: EffectKind,
+        _ kind: EffectKind?,
         ramp: inout SlotRamp,
         unit: AVAudioUnitDelay,
         returnNode: AVAudioMixerNode,
         animated: Bool
     ) {
-        if kind == ramp.kind, ramp.pending == nil, ramp.phase == .idle { return }
-        if kind == ramp.pending { return }
-        if !animated || ramp.wet <= 0.001 {
+        if kind == ramp.kind, ramp.pending == nil, !ramp.clearing, ramp.phase == .idle { return }
+        if let kind, kind == ramp.pending, !ramp.clearing { return }
+        let silent = ramp.wet <= 0.001
+        if !animated || silent {
             ramp.kind = kind
             ramp.pending = nil
+            ramp.clearing = false
             ramp.phase = .idle
             ramp.step = 0
-            ramp.gain = ramp.wet
-            applyTone(kind, to: unit)
+            if let kind {
+                applyTone(kind, to: unit)
+                ramp.gain = ramp.wet
+            } else {
+                ramp.gain = 0
+            }
             returnNode.outputVolume = ramp.gain
             return
         }
-        if kind == ramp.kind, ramp.phase == .down {
+        if kind == nil {
             ramp.pending = nil
+            ramp.clearing = true
+            if ramp.phase != .down {
+                ramp.phase = .down
+                ramp.step = 0
+            }
+            return
+        }
+        if kind == ramp.kind, ramp.phase == .down, ramp.pending == nil {
+            ramp.clearing = false
             ramp.phase = .up
             ramp.step = 0
             return
         }
+        ramp.clearing = false
         ramp.pending = kind
         if ramp.phase != .down {
             ramp.phase = .down
@@ -445,20 +461,31 @@ final class MixerEngine {
     private func stepRamp(_ ramp: inout SlotRamp, unit: AVAudioUnitDelay, returnNode: AVAudioMixerNode) {
         switch ramp.phase {
         case .idle:
-            ramp.gain = ramp.wet
+            ramp.gain = ramp.kind == nil ? 0 : ramp.wet
         case .down:
             ramp.step += 1
             let progress = min(1, Float(ramp.step) / Float(SlotRamp.downSteps))
             ramp.gain = ramp.wet * (1 - progress)
             if ramp.step >= SlotRamp.downSteps {
-                if let pending = ramp.pending {
+                if ramp.clearing {
+                    ramp.kind = nil
+                    ramp.clearing = false
+                    ramp.pending = nil
+                    ramp.phase = .idle
+                    ramp.step = 0
+                    ramp.gain = 0
+                } else if let pending = ramp.pending {
                     ramp.kind = pending
                     applyTone(pending, to: unit)
+                    ramp.pending = nil
+                    ramp.phase = .up
+                    ramp.step = 0
+                    ramp.gain = 0
+                } else {
+                    ramp.phase = .up
+                    ramp.step = 0
+                    ramp.gain = 0
                 }
-                ramp.pending = nil
-                ramp.phase = .up
-                ramp.step = 0
-                ramp.gain = 0
             }
         case .up:
             ramp.step += 1
@@ -875,17 +902,18 @@ private struct SlotRamp {
     static let downSteps = 3
     static let upSteps = 4
 
-    var kind: EffectKind
+    var kind: EffectKind?
     var wet: Float
     var gain: Float
     var pending: EffectKind?
+    var clearing = false
     var phase: Phase = .idle
     var step = 0
 
-    init(kind: EffectKind, wet: Float) {
+    init(kind: EffectKind?, wet: Float) {
         self.kind = kind
         self.wet = wet
-        self.gain = wet
+        self.gain = kind == nil ? 0 : wet
     }
 }
 

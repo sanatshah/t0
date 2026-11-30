@@ -5,8 +5,6 @@ import Foundation
 final class MixerModel: ObservableObject {
     @Published private(set) var deckA = DeckState()
     @Published private(set) var deckB = DeckState()
-    @Published var crossfader = 0.5
-    @Published var master = 0.9
     @Published var selectedDeck: DeckID = .a
     @Published var showImporter = false
     @Published var errorMessage: String?
@@ -17,12 +15,8 @@ final class MixerModel: ObservableObject {
     @Published private(set) var syncLocked: DeckID?
     @Published var fx1Wet = 0.45
     @Published var fx2Wet = 0.45
-    @Published var fx1Feedback = 0.7
-    @Published var fx2Feedback = 0.35
-    @Published var fx1Division: BeatFraction = .half
-    @Published var fx2Division: BeatFraction = .quarter
-    @Published private(set) var fx1Kind: EffectKind
-    @Published private(set) var fx2Kind: EffectKind
+    @Published private(set) var assignment: FXAssignment
+    @Published private(set) var parameters: [EffectKind: EffectParameters]
     /// Lit LED counts for the pre-fader stereo meters. Updated when a segment changes.
     @Published private(set) var meterA = ChannelMeterLevels()
     @Published private(set) var meterB = ChannelMeterLevels()
@@ -51,8 +45,11 @@ final class MixerModel: ObservableObject {
 
     init() {
         let defaults = UserDefaults.standard
-        fx1Kind = FXMapping.kind(stored: defaults.string(forKey: Self.fx1KindKey), for: .fx1)
-        fx2Kind = FXMapping.kind(stored: defaults.string(forKey: Self.fx2KindKey), for: .fx2)
+        assignment = FXMapping.assignment(
+            fx1: defaults.string(forKey: Self.fx1KindKey),
+            fx2: defaults.string(forKey: Self.fx2KindKey)
+        )
+        parameters = Dictionary(uniqueKeysWithValues: EffectKind.allCases.map { ($0, $0.defaults) })
     }
 
     func state(_ id: DeckID) -> DeckState {
@@ -78,8 +75,8 @@ final class MixerModel: ObservableObject {
             pushSends()
             pushEffectLevels()
             pushEffectClock(force: true)
-            engine.setFXKind(.fx1, fx1Kind, ramp: false)
-            engine.setFXKind(.fx2, fx2Kind, ramp: false)
+            engine.setFXKind(.fx1, assignment.fx1, ramp: false)
+            engine.setFXKind(.fx2, assignment.fx2, ramp: false)
         } catch {
             errorMessage = "Audio didn't start. Force-quit t0 and open it again."
         }
@@ -272,78 +269,61 @@ final class MixerModel: ObservableObject {
         audio?.setFX2Wet(fx2Wet)
     }
 
-    func setFX1Feedback(_ value: Double) {
-        fx1Feedback = EffectTiming.feedback(value)
-        audio?.setFX1Feedback(fx1Feedback)
+    func returnTitle(for slot: FXSlotID) -> String {
+        assignment.kind(on: slot)?.title ?? slot.title
     }
 
-    func setFX2Feedback(_ value: Double) {
-        fx2Feedback = EffectTiming.feedback(value)
-        audio?.setFX2Feedback(fx2Feedback)
+    func slot(of kind: EffectKind) -> FXSlotID? {
+        assignment.slot(of: kind)
     }
 
-    func setFX1Division(_ division: BeatFraction) {
-        fx1Division = division
+    func parameters(for kind: EffectKind) -> EffectParameters {
+        parameters[kind] ?? kind.defaults
+    }
+
+    func seconds(for kind: EffectKind) -> Double {
+        EffectTiming.seconds(fraction: parameters(for: kind).division, bpm: effectBPM())
+    }
+
+    /// Put an effect on a slot, or on neither. The slot it leaves is cleared,
+    /// and anything already on the new slot is replaced.
+    func assign(_ kind: EffectKind, to slot: FXSlotID?) {
+        let next = assignment.assigning(kind, to: slot)
+        guard next != assignment else { return }
+        let previous = assignment
+        assignment = next
+        let defaults = UserDefaults.standard
+        defaults.set(FXMapping.store(next.fx1), forKey: Self.fx1KindKey)
+        defaults.set(FXMapping.store(next.fx2), forKey: Self.fx2KindKey)
+        for id in FXSlotID.allCases where previous.kind(on: id) != next.kind(on: id) {
+            audio?.setFXKind(id, next.kind(on: id), ramp: true)
+            if let assigned = next.kind(on: id) {
+                pushFeedback(assigned)
+            }
+        }
         pushEffectClock(force: true)
     }
 
-    func setFX2Division(_ division: BeatFraction) {
-        fx2Division = division
+    func setFeedback(_ kind: EffectKind, _ value: Double) {
+        var current = parameters(for: kind)
+        current.feedback = EffectTiming.feedback(value)
+        var next = parameters
+        next[kind] = current
+        parameters = next
+        pushFeedback(kind)
+    }
+
+    func setDivision(_ kind: EffectKind, _ division: BeatFraction) {
+        var current = parameters(for: kind)
+        current.division = division
+        var next = parameters
+        next[kind] = current
+        parameters = next
         pushEffectClock(force: true)
-    }
-
-    func setFXKind(_ slot: FXSlotID, _ kind: EffectKind) {
-        switch slot {
-        case .fx1:
-            guard kind != fx1Kind else { return }
-            fx1Kind = kind
-            UserDefaults.standard.set(kind.rawValue, forKey: Self.fx1KindKey)
-        case .fx2:
-            guard kind != fx2Kind else { return }
-            fx2Kind = kind
-            UserDefaults.standard.set(kind.rawValue, forKey: Self.fx2KindKey)
-        }
-        audio?.setFXKind(slot, kind, ramp: true)
-    }
-
-    func division(_ slot: FXSlotID) -> BeatFraction {
-        slot == .fx1 ? fx1Division : fx2Division
-    }
-
-    func seconds(_ slot: FXSlotID) -> Double {
-        slot == .fx1 ? fx1Seconds : fx2Seconds
-    }
-
-    func feedback(_ slot: FXSlotID) -> Double {
-        slot == .fx1 ? fx1Feedback : fx2Feedback
-    }
-
-    func setFeedback(_ slot: FXSlotID, _ value: Double) {
-        switch slot {
-        case .fx1: setFX1Feedback(value)
-        case .fx2: setFX2Feedback(value)
-        }
-    }
-
-    func setDivision(_ slot: FXSlotID, _ division: BeatFraction) {
-        switch slot {
-        case .fx1: setFX1Division(division)
-        case .fx2: setFX2Division(division)
-        }
     }
 
     func setVolume(_ id: DeckID, _ value: Double) {
         update(id) { $0.volume = min(1, max(0, value)) }
-        pushGains()
-    }
-
-    func setCrossfader(_ value: Double) {
-        crossfader = min(1, max(0, value))
-        pushGains()
-    }
-
-    func setMaster(_ value: Double) {
-        master = min(1, max(0, value))
         pushGains()
     }
 
@@ -664,12 +644,9 @@ final class MixerModel: ObservableObject {
         return EffectTiming.fallbackBPM
     }
 
-    var fx1Seconds: Double {
-        EffectTiming.seconds(fraction: fx1Division, bpm: effectBPM())
-    }
-
-    var fx2Seconds: Double {
-        EffectTiming.seconds(fraction: fx2Division, bpm: effectBPM())
+    private func slotSeconds(_ slot: FXSlotID) -> Double {
+        guard let kind = assignment.kind(on: slot) else { return 0 }
+        return EffectTiming.seconds(fraction: parameters(for: kind).division, bpm: effectBPM())
     }
 
     private func pushSends() {
@@ -682,13 +659,22 @@ final class MixerModel: ObservableObject {
     private func pushEffectLevels() {
         audio?.setFX1Wet(fx1Wet)
         audio?.setFX2Wet(fx2Wet)
-        audio?.setFX1Feedback(fx1Feedback)
-        audio?.setFX2Feedback(fx2Feedback)
+        if let kind = assignment.fx1 { pushFeedback(kind) }
+        if let kind = assignment.fx2 { pushFeedback(kind) }
+    }
+
+    private func pushFeedback(_ kind: EffectKind) {
+        guard let slot = assignment.slot(of: kind) else { return }
+        let value = parameters(for: kind).feedback
+        switch slot {
+        case .fx1: audio?.setFX1Feedback(value)
+        case .fx2: audio?.setFX2Feedback(value)
+        }
     }
 
     private func pushEffectClock(force: Bool) {
-        let fx1Time = fx1Seconds
-        let fx2Time = fx2Seconds
+        let fx1Time = slotSeconds(.fx1)
+        let fx2Time = slotSeconds(.fx2)
         if !force, abs(fx1Time - lastFX1Time) < 0.001, abs(fx2Time - lastFX2Time) < 0.001 {
             return
         }
@@ -734,12 +720,7 @@ final class MixerModel: ObservableObject {
     }
 
     private func pushGains() {
-        let gains = Crossfader.mix(
-            position: crossfader,
-            volumeA: deckA.volume,
-            volumeB: deckB.volume,
-            master: master
-        )
+        let gains = ChannelMix.gains(volumeA: deckA.volume, volumeB: deckB.volume)
         audio?.apply(gains)
     }
 

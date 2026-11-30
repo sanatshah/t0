@@ -20,12 +20,10 @@ struct MixerScreen: View {
                 }
                 .frame(maxHeight: .infinity)
                 wetSliders
-                crossfader
-                master
             }
             .padding(.horizontal, 10)
             .padding(.top, 2)
-            .padding(.bottom, 2)
+            .padding(.bottom, 6)
             .frame(width: geo.size.width, height: height, alignment: .top)
         }
         .paperScreen()
@@ -177,43 +175,22 @@ struct MixerScreen: View {
 
     private var wetSliders: some View {
         VStack(spacing: 4) {
-            wetSlider("FX1", value: Binding(get: { model.fx1Wet }, set: { model.setFX1Wet($0) }))
-            wetSlider("FX2", value: Binding(get: { model.fx2Wet }, set: { model.setFX2Wet($0) }))
+            wetSlider(.fx1, value: Binding(get: { model.fx1Wet }, set: { model.setFX1Wet($0) }))
+            wetSlider(.fx2, value: Binding(get: { model.fx2Wet }, set: { model.setFX2Wet($0) }))
         }
     }
 
-    private func wetSlider(_ title: String, value: Binding<Double>) -> some View {
-        HStack(spacing: 10) {
+    private func wetSlider(_ slot: FXSlotID, value: Binding<Double>) -> some View {
+        let title = model.returnTitle(for: slot)
+        return HStack(spacing: 10) {
             Text(title)
                 .paperLabel(size: 10)
-                .frame(width: 52, alignment: .leading)
-            MasterFader(value: value, name: "\(title) wet")
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: 64, alignment: .leading)
+            MasterFader(value: value, name: "\(title) return")
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private var crossfader: some View {
-        HStack(spacing: 10) {
-            Text("A")
-                .paperLabel(size: 10)
-                .frame(width: 52, alignment: .leading)
-            CrossfaderControl(value: Binding(
-                get: { model.crossfader },
-                set: { model.setCrossfader($0) }
-            ))
-            Text("B")
-                .paperLabel(size: 10)
-        }
-    }
-
-    private var master: some View {
-        HStack(spacing: 12) {
-            Text("Master")
-                .paperLabel()
-                .frame(width: 72, alignment: .leading)
-            MasterFader(value: Binding(get: { model.master }, set: { model.setMaster($0) }))
-        }
-        .padding(.horizontal, 4)
     }
 }
 
@@ -463,50 +440,3 @@ struct MasterFader: View {
     }
 }
 
-struct CrossfaderControl: View {
-    @Binding var value: Double
-
-    var body: some View {
-        GeometryReader { geo in
-            let thumb = MasterFader.thumbWidth
-            let travel = max(geo.size.width - thumb, 1)
-            let x = CGFloat(min(1, max(0, value))) * travel
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Theme.recess)
-                    .frame(height: 4)
-                    .padding(.horizontal, thumb / 2)
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Theme.ink)
-                    .frame(width: thumb, height: MasterFader.thumbHeight)
-                    .offset(x: x)
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { gesture in
-                        let next = (gesture.location.x - thumb / 2) / travel
-                        value = min(1, max(0, next))
-                    }
-                    .onEnded { _ in
-                        if abs(value - 0.5) < 0.035 {
-                            value = 0.5
-                            Haptics.tap(.soft)
-                        }
-                    }
-            )
-        }
-        .frame(height: MasterFader.rowHeight)
-        .accessibilityElement()
-        .accessibilityLabel("Crossfader")
-        .accessibilityValue(value < 0.46 ? "Deck A" : value > 0.54 ? "Deck B" : "Center")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: value = min(1, value + 0.05)
-            case .decrement: value = max(0, value - 0.05)
-            default: break
-            }
-        }
-    }
-}
