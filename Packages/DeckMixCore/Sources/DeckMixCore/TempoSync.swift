@@ -97,6 +97,27 @@ public struct SyncDeck: Equatable {
     }
 }
 
+/// How far a playing follower has to be queued so its first sample meets the leader.
+///
+/// Sampling the leader and then calling play() starts the follower late: the
+/// leader keeps moving while the player is stopped and rescheduled. The
+/// follower is instead placed on a host time that is still ahead when the node
+/// is queued, and aimed at the leader frame it will have reached by then.
+public enum SyncClock {
+    /// Long enough that the schedule call returns before this host time arrives.
+    public static let scheduleLead = 0.12
+
+    /// Source frames the leader renders during `seconds` of host time.
+    /// `rate` above 1 consumes the file faster, so the frame moves further.
+    public static func frame(secondsAfter seconds: Double, from frame: Int, sampleRate: Double, rate: Double) -> Int {
+        guard seconds.isFinite, seconds > 0, sampleRate > 0, rate > 0 else { return frame }
+        let advance = seconds * sampleRate * rate
+        guard advance.isFinite else { return frame }
+        let frames = Int(advance.rounded())
+        return frame + frames
+    }
+}
+
 /// Nudge a follower so its downbeats land on the leader's downbeats.
 ///
 /// The move is the smallest one that shares a downbeat from now on, at most

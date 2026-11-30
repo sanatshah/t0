@@ -12,6 +12,12 @@ private struct FilterSmooth {
     var bandwidth = ChannelFilter.resonanceBandwidth
 }
 
+/// A player position and the host time at which that position was rendered.
+struct RenderMark {
+    var frame: Int
+    var hostTime: UInt64
+}
+
 /// Each deck is player → time pitch → EQ → filter → fader → main mix (dry).
 /// The filter sits before the fader, so it is in the post-fader FX sends too.
 /// A tap on each filter output is the pre-fader channel meter.
@@ -182,7 +188,14 @@ final class MixerEngine {
     /// playing the wrap is the node repeating samples, not a timer.
     /// The loop is still a whole number of source beats; `rate` only changes
     /// how fast those samples are pulled through the time-pitch unit.
-    func setTransport(deck: DeckID, frame: Int, loop: SampleRange?, playing: Bool, rate: Double) throws {
+    func setTransport(
+        deck: DeckID,
+        frame: Int,
+        loop: SampleRange?,
+        playing: Bool,
+        rate: Double,
+        startAtHostTime: UInt64? = nil
+    ) throws {
         setPlaybackRate(deck, rate: rate)
         guard let file = playbackFile(deck), let reader = readerFile(deck) else { return }
         let length = storedLength(deck)
@@ -190,11 +203,15 @@ final class MixerEngine {
         let segments = PlaybackSchedule.segments(from: frame, fileLength: length, loop: loop)
         let player = node(deck)
         player.stop()
+        let start = startAtHostTime.map { AVAudioTime(hostTime: $0) }
+        var placedStart = false
         for segment in segments {
+            let when = placedStart ? nil : start
             if segment.loops {
                 let region = SampleRange(startFrame: segment.startFrame, lengthFrames: segment.lengthFrames)
                 let buffer = try loopBuffer(reader: reader, region: region, offset: segment.loopOffset)
-                player.scheduleBuffer(buffer, at: nil, options: .loops, completionHandler: nil)
+                player.scheduleBuffer(buffer, at: when, options: .loops, completionHandler: nil)
+                placedStart = true
             } else {
                 guard segment.lengthFrames > 0 else { continue }
                 guard segment.lengthFrames <= Int(UInt32.max) else { throw EngineError.sliceTooBig }
@@ -202,9 +219,10 @@ final class MixerEngine {
                     file,
                     startingFrame: AVAudioFramePosition(segment.startFrame),
                     frameCount: AVAudioFrameCount(segment.lengthFrames),
-                    at: nil,
+                    at: when,
                     completionHandler: nil
                 )
+                placedStart = true
             }
         }
         setSchedule(segments, for: deck)
@@ -214,6 +232,33 @@ final class MixerEngine {
             try engine.start()
         }
         player.play()
+    }
+
+    /// Where the player had rendered, and the host time of that render.
+    /// Nil until the node has rendered once since it was scheduled.
+    func renderMark(_ deck: DeckID) -> RenderMark? {
+        let schedule = schedule(for: deck)
+        guard !schedule.isEmpty else { return nil }
+        let player = node(deck)
+        guard let nodeTime = player.lastRenderTime,
+              nodeTime.isHostTimeValid,
+              let playerTime = player.playerTime(forNodeTime: nodeTime),
+              playerTime.sampleTime >= 0 else {
+            return nil
+        }
+        let frame = PlayheadMapper.sourceFrame(renderedFrames: Int(playerTime.sampleTime), schedule: schedule)
+        return RenderMark(frame: frame, hostTime: nodeTime.hostTime)
+    }
+
+    func hostTime(secondsAfter seconds: Double, from hostTime: UInt64) -> UInt64 {
+        let lead = seconds.isFinite ? max(0, seconds) : 0
+        return hostTime &+ AVAudioTime.hostTime(forSeconds: lead)
+    }
+
+    /// Delay from a deck's player to the mix, so a restarted follower can be
+    /// aimed at the leader sample that will be heard with it.
+    func playbackLatency(_ deck: DeckID) -> Double {
+        timePitch(deck).latency + eq(deck).latency + filter(deck).latency
     }
 
     func pause(_ deck: DeckID) {
