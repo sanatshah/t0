@@ -37,7 +37,7 @@ Swipe sideways between four pages, or tap **Mix**, **A**, **B**, and **FX** at t
 
 **FX.** A card for each effect. Echo is a damped repeat and Delay is a clean one. Each card has the beat length (1/4, 1/2, 3/4, 1), feedback, and an **FX1** / **FX2** switch. Tap a side to put the effect on that slot, or tap it again to take it off. A slot holds one effect, so assigning one replaces whatever was there. Echo starts on FX1 and Delay on FX2, and the choice is remembered. Both follow the master deck's tempo, or 120 if that deck has no beat. Moving an effect dips that return for a moment so it does not click.
 
-Audio keeps going when the screen locks or you leave the app, as long as a deck is actually playing. The silent switch does not mute it. Pause both decks and iOS is free to suspend the app. A phone call, or unplugging headphones, pauses playback.
+Audio keeps going when the screen locks or you leave the app, as long as a deck is actually playing. While something is playing, the lock screen and the Dynamic Island show the t0 mark, the track, and the master BPM. The lock screen player also uses that mark as its artwork. The silent switch does not mute it. Pause both decks and iOS is free to suspend the app. A phone call, or unplugging headphones, pauses playback.
 
 ## Tests
 

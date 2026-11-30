@@ -1,6 +1,7 @@
 import Combine
 import DeckMixCore
 import Foundation
+import UIKit
 
 final class MixerModel: ObservableObject {
     @Published private(set) var deckA = DeckState()
@@ -34,6 +35,7 @@ final class MixerModel: ObservableObject {
     private var transportLock = false
     private var lastFX1Time = -1.0
     private var lastFX2Time = -1.0
+    private var terminateObserver: NSObjectProtocol?
     private var meterEnvA = (left: MeterEnvelope(), right: MeterEnvelope())
     private var meterEnvB = (left: MeterEnvelope(), right: MeterEnvelope())
     private var lastMeterTick = Date()
@@ -85,6 +87,13 @@ final class MixerModel: ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.endLiveActivity()
+        }
     }
 
     func handlePickedFile(_ result: Result<[URL], Error>) {
@@ -635,7 +644,18 @@ final class MixerModel: ObservableObject {
         } else {
             title = playing.map { "\($0.letter) · \(state($0).title)" }.joined(separator: "  ")
         }
-        audio?.updateNowPlaying(title: title, playing: !playing.isEmpty)
+        let playingNow = !playing.isEmpty
+        audio?.updateNowPlaying(title: title, playing: playingNow)
+        let titles = playing.map { state($0).title }.joined(separator: " · ")
+        NowPlayingActivity.sync(
+            playing: playingNow,
+            titles: titles.isEmpty ? "t0" : titles,
+            bpm: state(tempoMaster).heardBPMText
+        )
+    }
+
+    private func endLiveActivity() {
+        NowPlayingActivity.end()
     }
 
     /// Master's effective tempo when it has a grid, otherwise 120.
@@ -766,6 +786,10 @@ final class MixerModel: ObservableObject {
 
     deinit {
         timer?.invalidate()
+        if let terminateObserver {
+            NotificationCenter.default.removeObserver(terminateObserver)
+        }
+        NowPlayingActivity.end()
     }
 }
 
