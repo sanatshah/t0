@@ -6,67 +6,94 @@ struct MixerScreen: View {
 
     var body: some View {
         GeometryReader { geo in
-            let compact = geo.size.height < 700
-            let knob: CGFloat = compact ? 42 : 52
-            let fader: CGFloat = compact ? 84 : 120
-            VStack(spacing: 8) {
-                HStack(alignment: .top, spacing: 12) {
-                    strip(.a, knob: knob, fader: fader)
-                    strip(.b, knob: knob, fader: fader)
+            let height = geo.size.height
+            let gap: CGFloat = height < 680 ? 4 : 6
+            let crossfaderHeight = min(46, max(38, height * 0.058))
+            VStack(spacing: gap) {
+                HStack(alignment: .top, spacing: 10) {
+                    strip(.a)
+                    strip(.b)
                 }
+                .frame(maxHeight: .infinity)
                 wetSliders
-                crossfader
+                crossfader(height: crossfaderHeight)
                 master
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.top, 2)
-            .padding(.bottom, 6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.bottom, 2)
+            .frame(width: geo.size.width, height: height, alignment: .top)
         }
         .paperScreen()
     }
 
-    private func strip(_ id: DeckID, knob: CGFloat, fader: CGFloat) -> some View {
+    private func strip(_ id: DeckID) -> some View {
         let deck = model.state(id)
-        return VStack(spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(id.letter)
-                    .font(Theme.display(22))
-                    .foregroundStyle(Theme.ink)
-                Text(deck.hasTrack ? deck.heardBPMText : "—")
-                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Theme.ink)
-                PlayingMark(playing: deck.isPlaying, phase: deck.beatGrid?.phase(at: deck.playhead))
+        return GeometryReader { geo in
+            let metrics = stripMetrics(in: geo.size.height)
+            VStack(spacing: metrics.gap) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(id.letter)
+                        .font(Theme.display(metrics.header))
+                        .foregroundStyle(Theme.ink)
+                    Text(deck.hasTrack ? deck.heardBPMText : "—")
+                        .font(.system(size: metrics.bpm, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Theme.ink)
+                    PlayingMark(playing: deck.isPlaying, phase: deck.beatGrid?.phase(at: deck.playhead))
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(id.letter) \(deck.hasTrack ? deck.heardBPMText : "no tempo")")
+
+                HStack(alignment: .top, spacing: 2) {
+                    eqKnob(id, band: .high, title: "Hi", diameter: metrics.knob)
+                    eqKnob(id, band: .mid, title: "Mid", diameter: metrics.knob)
+                }
+                HStack(alignment: .top, spacing: 2) {
+                    eqKnob(id, band: .low, title: "Low", diameter: metrics.knob)
+                    filterKnob(id, diameter: metrics.knob)
+                }
                 Spacer(minLength: 0)
+                Text("Volume")
+                    .paperLabel(size: 10)
+                VerticalFader(
+                    value: Binding(
+                        get: { model.state(id).volume },
+                        set: { model.setVolume(id, $0) }
+                    ),
+                    label: "\(id.name) volume"
+                )
+                .frame(height: metrics.fader)
+                HStack(spacing: 4) {
+                    sendButton("Echo", on: deck.echoSend) { model.setEchoSend(id, !deck.echoSend) }
+                    sendButton("Delay", on: deck.delaySend) { model.setDelaySend(id, !deck.delaySend) }
+                }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(id.letter) \(deck.hasTrack ? deck.heardBPMText : "no tempo")")
-
-            eqKnob(id, band: .high, title: "Hi", diameter: knob)
-            eqKnob(id, band: .mid, title: "Mid", diameter: knob)
-            eqKnob(id, band: .low, title: "Low", diameter: knob)
-            filterKnob(id, diameter: knob)
-
-            Text("Volume")
-                .paperLabel(size: 10)
-                .padding(.top, 2)
-            VerticalFader(
-                value: Binding(
-                    get: { model.state(id).volume },
-                    set: { model.setVolume(id, $0) }
-                ),
-                label: "\(id.name) volume"
-            )
-            .frame(height: fader)
-            HStack(spacing: 4) {
-                sendButton("Echo", on: deck.echoSend) { model.setEchoSend(id, !deck.echoSend) }
-                sendButton("Delay", on: deck.delaySend) { model.setDelaySend(id, !deck.delaySend) }
-            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, metrics.pad)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-        .paperCard(radius: 18)
+        .paperCard(radius: 16)
+    }
+
+    /// Sizes the strip from the height it is actually given, so the page never scrolls.
+    private func stripMetrics(in height: CGFloat) -> (knob: CGFloat, fader: CGFloat, gap: CGFloat, pad: CGFloat, header: CGFloat, bpm: CGFloat) {
+        let gap: CGFloat = height < 520 ? 2 : 4
+        let pad: CGFloat = height < 520 ? 6 : 8
+        let header: CGFloat = height < 520 ? 18 : 20
+        let bpm: CGFloat = height < 520 ? 13 : 15
+        let fixed = header + 14 + 24 + pad * 2 + gap * 5
+        let flex = max(90, height - fixed)
+        var knob = min(42, max(26, (flex - 96) / 3.6))
+        var fader = flex - (74 + 2 * knob)
+        if fader > 132 {
+            fader = 132
+        }
+        if fader < 40 {
+            knob = max(26, knob - (40 - fader) / 2)
+            fader = max(34, flex - (74 + 2 * knob))
+        }
+        return (knob, fader, gap, pad, header, bpm)
     }
 
     private func eqKnob(_ id: DeckID, band: EQBand, title: String, diameter: CGFloat) -> some View {
@@ -84,42 +111,17 @@ struct MixerScreen: View {
     }
 
     private func filterKnob(_ id: DeckID, diameter: CGFloat) -> some View {
-        let deck = model.state(id)
-        return VStack(spacing: 2) {
-            HStack(spacing: 4) {
-                Text("Filter")
-                    .paperLabel(size: 10)
-                Spacer(minLength: 0)
-                Button {
-                    Haptics.tap()
-                    model.setFilterEnabled(id, !deck.filterEnabled)
-                } label: {
-                    Text("On")
-                        .font(.system(size: 9, weight: .semibold))
-                        .tracking(0.6)
-                        .textCase(.uppercase)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .foregroundStyle(deck.filterEnabled ? Color.white : Theme.ink)
-                        .background(deck.filterEnabled ? Theme.accent : Theme.recess, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(id.name) filter")
-                .accessibilityAddTraits(deck.filterEnabled ? .isSelected : [])
-            }
-            EQKnob(
-                position: Binding(
-                    get: { model.state(id).filterPosition },
-                    set: { model.setFilter(id, position: $0) }
-                ),
-                title: "",
-                valueText: filterReadout(model.state(id)),
-                diameter: diameter,
-                showsTitle: false,
-                accessibilityName: "\(id.name) filter",
-                onReset: { model.resetFilter(id) }
-            )
-        }
+        EQKnob(
+            position: Binding(
+                get: { model.state(id).filterPosition },
+                set: { model.setFilter(id, position: $0) }
+            ),
+            title: "Filter",
+            valueText: filterReadout(model.state(id)),
+            diameter: diameter,
+            accessibilityName: "\(id.name) filter",
+            onReset: { model.resetFilter(id) }
+        )
     }
 
     private func eqReadout(_ gain: Double) -> String {
@@ -130,7 +132,6 @@ struct MixerScreen: View {
     }
 
     private func filterReadout(_ deck: DeckState) -> String {
-        guard deck.filterEnabled else { return "OFF" }
         let curve = ChannelFilter.curve(forPosition: deck.filterPosition)
         switch curve.side {
         case .bypass:
@@ -158,7 +159,7 @@ struct MixerScreen: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
-                .frame(height: 26)
+                .frame(height: 24)
                 .foregroundStyle(on ? Color.white : Theme.ink)
                 .background(on ? Theme.accent : Theme.recess, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
@@ -184,15 +185,18 @@ struct MixerScreen: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var crossfader: some View {
+    private func crossfader(height: CGFloat) -> some View {
         HStack(spacing: 10) {
             Text("A")
                 .paperLabel(size: 10)
                 .frame(width: 52, alignment: .leading)
-            CrossfaderControl(value: Binding(
-                get: { model.crossfader },
-                set: { model.setCrossfader($0) }
-            ))
+            CrossfaderControl(
+                value: Binding(
+                    get: { model.crossfader },
+                    set: { model.setCrossfader($0) }
+                ),
+                height: height
+            )
             Text("B")
                 .paperLabel(size: 10)
         }
@@ -244,7 +248,7 @@ struct EQKnob: View {
     @State private var heldDetent = false
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             if showsTitle {
                 Text(title)
                     .paperLabel(size: 10)
@@ -267,8 +271,8 @@ struct EQKnob: View {
                 .minimumScaleFactor(0.7)
                 .frame(height: 11)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 1)
         .contentShape(Rectangle())
         .highPriorityGesture(
             DragGesture(minimumDistance: 4)
@@ -321,11 +325,10 @@ struct VerticalFader: View {
     @Binding var value: Double
     var label: String
 
-    private let thumbHeight: CGFloat = 26
-    private let thumbWidth: CGFloat = 46
-
     var body: some View {
         GeometryReader { geo in
+            let thumbHeight = min(26, max(16, geo.size.height * 0.34))
+            let thumbWidth = min(46, max(28, geo.size.width * 0.42))
             let travel = max(geo.size.height - thumbHeight, 1)
             let y = (1 - CGFloat(min(1, max(0, value)))) * travel
             ZStack(alignment: .top) {
@@ -421,11 +424,11 @@ struct MasterFader: View {
 
 struct CrossfaderControl: View {
     @Binding var value: Double
-
-    private let knob: CGFloat = 46
+    var height: CGFloat = 44
 
     var body: some View {
         GeometryReader { geo in
+            let knob = min(40, max(28, height - 6))
             let width = max(geo.size.width, 1)
             let travel = max(width - knob, 1)
             let x = CGFloat(min(1, max(0, value))) * travel
@@ -456,7 +459,7 @@ struct CrossfaderControl: View {
                     }
             )
         }
-        .frame(height: 56)
+        .frame(height: height)
         .accessibilityElement()
         .accessibilityLabel("Crossfader")
         .accessibilityValue(value < 0.46 ? "Deck A" : value > 0.54 ? "Deck B" : "Center")
