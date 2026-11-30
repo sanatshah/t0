@@ -34,18 +34,31 @@ public struct BeatGrid: Equatable {
         self.sampleRate = sampleRate
     }
 
+    /// Unrounded frames per beat. Continuous phase math uses this so non-integer
+    /// beat lengths (e.g. 128 BPM = 20,671.875 frames at 44.1 kHz) do not drift.
+    public var exactFramesPerBeat: Double {
+        guard bpm > 0, sampleRate > 0 else { return 1 }
+        return sampleRate * 60.0 / bpm
+    }
+
     public var framesPerBeat: Int {
         guard bpm > 0, sampleRate > 0 else { return 1 }
-        return max(1, Int((sampleRate * 60.0 / bpm).rounded()))
+        return max(1, Int(exactFramesPerBeat.rounded()))
     }
 
     /// 0 at a beat, just under 1 at the frame before the next beat.
     public func phase(at frame: Int) -> Double {
-        let period = framesPerBeat
-        guard period > 0 else { return 0 }
-        let remainder = (frame - firstDownbeatFrame) % period
+        phase(atExactFrame: Double(frame))
+    }
+
+    /// Continuous beat phase in [0, 1) at a fractional source frame.
+    public func phase(atExactFrame frame: Double) -> Double {
+        let period = exactFramesPerBeat
+        guard period > 0, period.isFinite, frame.isFinite else { return 0 }
+        let remainder = (frame - Double(firstDownbeatFrame)).truncatingRemainder(dividingBy: period)
         let into = remainder >= 0 ? remainder : remainder + period
-        return Double(into) / Double(period)
+        let normalized = into / period
+        return normalized >= 1 ? 0 : normalized
     }
 
     public func withBPM(_ bpm: Double) -> BeatGrid {

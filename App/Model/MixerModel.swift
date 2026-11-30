@@ -1,7 +1,10 @@
 import Combine
 import DeckMixCore
 import Foundation
+import os
 import UIKit
+
+private let syncLog = Logger(subsystem: "com.deckmix.t0", category: "Sync")
 
 final class MixerModel: ObservableObject {
     @Published private(set) var deckA = DeckState()
@@ -39,6 +42,11 @@ final class MixerModel: ObservableObject {
     private var meterEnvA = (left: MeterEnvelope(), right: MeterEnvelope())
     private var meterEnvB = (left: MeterEnvelope(), right: MeterEnvelope())
     private var lastMeterTick = Date()
+    private var phaseLock = PhaseLockController()
+    private var lastPhaseTick = Date()
+    private var lastPhaseLog = Date.distantPast
+    private var lastSyncedAt = Date.distantPast
+    private var loggedInitialLockError = false
 
     private static let fx1KindKey = "t0.fx1.kind"
     private static let fx2KindKey = "t0.fx2.kind"
@@ -184,13 +192,29 @@ final class MixerModel: ObservableObject {
             deck.playStartedAt = Date()
         }
         write(deck, to: id)
+
+        var effectiveStartHost = startAtHostTime
+        var sharedMasterStart: (frame: Int, hostTime: UInt64)?
+        if !aligning,
+           effectiveStartHost == nil,
+           id == tempoMaster,
+           deck.isPlaying,
+           let locked = syncLocked,
+           locked != id,
+           state(locked).isPlaying,
+           let audio {
+            let host = audio.hostTime(secondsAfter: SyncClock.scheduleLead, from: audio.referenceHostTime())
+            effectiveStartHost = host
+            sharedMasterStart = (frame: clamped, hostTime: host)
+        }
+
         do {
-            try transport(id, playing: deck.isPlaying, startAtHostTime: startAtHostTime)
+            try transport(id, playing: deck.isPlaying, startAtHostTime: effectiveStartHost)
         } catch {
             errorMessage = error.localizedDescription
         }
         if !aligning {
-            realignLockedDeck(afterChangeTo: id)
+            realignLockedDeck(afterChangeTo: id, forcedMasterStart: sharedMasterStart)
         }
     }
 
@@ -219,16 +243,31 @@ final class MixerModel: ObservableObject {
             return
         }
         write(deck, to: id)
+
+        var effectiveStartHost: UInt64?
+        var sharedMasterStart: (frame: Int, hostTime: UInt64)?
+        if !aligning,
+           id == tempoMaster,
+           deck.isPlaying,
+           let locked = syncLocked,
+           locked != id,
+           state(locked).isPlaying,
+           let audio {
+            let host = audio.hostTime(secondsAfter: SyncClock.scheduleLead, from: audio.referenceHostTime())
+            effectiveStartHost = host
+            sharedMasterStart = (frame: deck.playhead, hostTime: host)
+        }
+
         if deck.isPlaying || queued[id] == true {
             do {
-                try transport(id, playing: deck.isPlaying)
+                try transport(id, playing: deck.isPlaying, startAtHostTime: effectiveStartHost)
             } catch {
                 errorMessage = error.localizedDescription
                 return
             }
         }
         if !aligning {
-            realignLockedDeck(afterChangeTo: id)
+            realignLockedDeck(afterChangeTo: id, forcedMasterStart: sharedMasterStart)
         }
     }
 
@@ -360,7 +399,11 @@ final class MixerModel: ObservableObject {
         guard tempoMaster != id else { return }
         tempoMaster = id
         masterPinned = true
-        if syncLocked == id { syncLocked = nil }
+        if syncLocked == id {
+            syncLocked = nil
+            phaseLock.reset()
+            audio?.setPlaybackRate(id, rate: state(id).playbackRate)
+        }
         Haptics.tap()
     }
 
@@ -370,6 +413,8 @@ final class MixerModel: ObservableObject {
         if tempoMaster == id { return }
         if syncLocked == id {
             syncLocked = nil
+            phaseLock.reset()
+            audio?.setPlaybackRate(id, rate: state(id).playbackRate)
             clearSyncNote(id)
             Haptics.tap()
             return
@@ -430,13 +475,25 @@ final class MixerModel: ObservableObject {
                 )
                 deck.bpmConfidence = detection.confidence
                 deck.tapHint = nil
+                let bpmText = String(format: "%.3f", detection.bpm)
+                let confText = String(format: "%.3f", detection.confidence)
+                let anchorMs = String(format: "%.2f", Double(detection.firstDownbeatFrame) / loaded.sampleRate * 1_000)
+                syncLog.info(
+                    "loaded deck=\(id.letter, privacy: .public) title=\(loaded.title, privacy: .public) bpm=\(bpmText, privacy: .public) anchorFrame=\(detection.firstDownbeatFrame, privacy: .public) anchorMs=\(anchorMs, privacy: .public) conf=\(confText, privacy: .public) sr=\(loaded.sampleRate, privacy: .public) frames=\(loaded.frameCount, privacy: .public)"
+                )
             } else {
                 deck.beatGrid = nil
                 deck.bpmConfidence = nil
                 deck.tapHint = nil
+                syncLog.info(
+                    "loaded deck=\(id.letter, privacy: .public) title=\(loaded.title, privacy: .public) bpm=nil sr=\(loaded.sampleRate, privacy: .public) frames=\(loaded.frameCount, privacy: .public)"
+                )
             }
             let relock = syncLocked
-            if syncLocked == id { syncLocked = nil }
+            if syncLocked == id {
+                syncLocked = nil
+                phaseLock.reset()
+            }
             write(deck, to: id)
             if let relock, relock != id, tempoMaster == id {
                 if !engageSync(relock) { syncLocked = nil }
@@ -470,6 +527,7 @@ final class MixerModel: ObservableObject {
             }
             write(deck, to: id)
         }
+        stepPhaseLock()
         pushEffectClock(force: false)
     }
 
@@ -490,76 +548,283 @@ final class MixerModel: ObservableObject {
 
     /// Sets the slave's rate and nudges it onto the master's beats.
     /// Returns false when there is no grid or the tempo is more than ±16% away.
-    private func engageSync(_ id: DeckID) -> Bool {
+    private func engageSync(
+        _ id: DeckID,
+        forcedMasterStart: (frame: Int, hostTime: UInt64)? = nil
+    ) -> Bool {
         guard id != tempoMaster else { return false }
         var slave = state(id)
         let master = state(tempoMaster)
         guard let slaveGrid = slave.beatGrid, let masterGrid = master.beatGrid else { return false }
         capturePlayhead(id, into: &slave)
-        var masterFrame = master.playhead
-        var startHost: UInt64?
-        if master.isPlaying, let mark = audio?.renderMark(tempoMaster) {
-            masterFrame = mark.frame
-            // A playing follower is stopped and queued. Aim it at the leader
-            // sample that will be coming out of the speakers when this one does.
-            if slave.isPlaying {
-                let skew = (audio?.playbackLatency(id) ?? 0) - (audio?.playbackLatency(tempoMaster) ?? 0)
-                let ahead = SyncClock.scheduleLead + skew
-                masterFrame = SyncClock.frame(
-                    secondsAfter: ahead,
-                    from: mark.frame,
-                    sampleRate: masterGrid.sampleRate,
-                    rate: max(master.playbackRate, 0.0001)
-                )
-                startHost = audio?.hostTime(secondsAfter: SyncClock.scheduleLead, from: mark.hostTime)
-            }
-        } else if master.isPlaying, let live = audio?.playhead(tempoMaster) {
-            masterFrame = live
-        }
-        write(slave, to: id)
+        let masterRate = max(audio?.playbackRate(tempoMaster) ?? master.playbackRate, 0.0001)
+        let targetBPM = masterGrid.bpm * masterRate
 
-        switch MasterSync.lock(
-            master: SyncDeck(
-                frame: masterFrame,
-                bpm: masterGrid.bpm,
-                firstDownbeatFrame: masterGrid.firstDownbeatFrame,
-                sampleRate: masterGrid.sampleRate,
-                rate: max(master.playbackRate, 0.0001)
-            ),
-            slave: SyncDeck(
-                frame: slave.playhead,
-                bpm: slaveGrid.bpm,
-                firstDownbeatFrame: slaveGrid.firstDownbeatFrame,
-                sampleRate: slaveGrid.sampleRate,
-                rate: slave.playbackRate
-            ),
-            slaveFileLength: slave.frameCount,
-            loop: slave.loop
-        ) {
+        // Plan tempo first so the follower's TimePitch unit has its target rate
+        // before we sample playback latencies and compute latency skew.
+        let tempoMatch: TempoSync.Match
+        switch TempoSync.plan(sourceBPM: slaveGrid.bpm, targetEffectiveBPM: targetBPM) {
         case .unavailable:
             return false
         case .outOfRange:
             Haptics.warn()
             showSyncNote(id, "Too far")
             return false
-        case .lock(let lock):
-            clearSyncNote(id)
-            update(id) { $0.playbackRate = lock.rate }
-            let already = aligning
-            aligning = true
-            seek(id, toFrame: lock.alignedFrame, startAtHostTime: state(id).isPlaying ? startHost : nil)
-            if !already { aligning = false }
-            return true
+        case .match(let match):
+            tempoMatch = match
+        }
+
+        clearSyncNote(id)
+        slave.playbackRate = tempoMatch.rate
+        write(slave, to: id)
+        audio?.setPlaybackRate(id, rate: tempoMatch.rate)
+
+        var masterFrame = master.playhead
+        var startHost: UInt64?
+        var logLeadMs = 0.0
+        var logSkewMs = 0.0
+        var logMarkFrame = master.playhead
+        var logMarkRendered = 0
+        var logMarkHost: UInt64 = 0
+        var logMarkHostValid = false
+        var logMarkPending = false
+
+        if let forced = forcedMasterStart, slave.isPlaying {
+            let followerLatency = audio?.playbackLatency(id) ?? 0
+            let masterLatency = audio?.playbackLatency(tempoMaster) ?? 0
+            let skew = followerLatency - masterLatency
+            let masterSchedule = audio?.activeSchedule(tempoMaster) ?? []
+            if !masterSchedule.isEmpty, skew >= 0 {
+                masterFrame = SyncClock.projectedFrame(
+                    secondsAfter: skew,
+                    renderedFrames: 0,
+                    schedule: masterSchedule,
+                    sampleRate: masterGrid.sampleRate,
+                    rate: masterRate
+                )
+            } else {
+                masterFrame = forced.frame + SyncClock.frameDelta(
+                    seconds: skew,
+                    sampleRate: masterGrid.sampleRate,
+                    rate: masterRate
+                )
+            }
+            startHost = forced.hostTime
+            logSkewMs = skew * 1_000
+            if let audio {
+                logLeadMs = audio.seconds(from: audio.referenceHostTime(), to: forced.hostTime) * 1_000
+            }
+            logMarkFrame = forced.frame
+            logMarkHost = forced.hostTime
+            logMarkHostValid = true
+            logMarkPending = true
+        } else if master.isPlaying, let audio, let mark = audio.renderMark(tempoMaster) {
+            masterFrame = mark.frame
+            logMarkFrame = mark.frame
+            logMarkRendered = mark.renderedFrames
+            logMarkHost = mark.hostTime
+            logMarkHostValid = mark.isHostTimeValid
+            logMarkPending = mark.isPendingStart
+            // A playing follower is stopped and queued. Aim it at the leader
+            // sample that will be coming out of the speakers when this one does.
+            if slave.isPlaying {
+                let ref = audio.referenceHostTime()
+                let baseHost = max(ref, mark.hostTime)
+                let scheduledHost = audio.hostTime(secondsAfter: SyncClock.scheduleLead, from: baseHost)
+                let elapsedFromMark = audio.seconds(from: mark.hostTime, to: scheduledHost)
+                let followerLatency = audio.playbackLatency(id)
+                let masterLatency = audio.playbackLatency(tempoMaster)
+                let skew = followerLatency - masterLatency
+                let ahead = elapsedFromMark + skew
+                let masterSchedule = audio.activeSchedule(tempoMaster)
+                if !masterSchedule.isEmpty {
+                    masterFrame = SyncClock.projectedFrame(
+                        secondsAfter: ahead,
+                        renderedFrames: mark.renderedFrames,
+                        schedule: masterSchedule,
+                        sampleRate: masterGrid.sampleRate,
+                        rate: masterRate
+                    )
+                } else {
+                    masterFrame = mark.frame + SyncClock.frameDelta(
+                        seconds: ahead,
+                        sampleRate: masterGrid.sampleRate,
+                        rate: masterRate
+                    )
+                }
+                startHost = scheduledHost
+                logLeadMs = audio.seconds(from: ref, to: scheduledHost) * 1_000
+                logSkewMs = skew * 1_000
+            }
+        } else if master.isPlaying, let live = audio?.playhead(tempoMaster) {
+            masterFrame = live
+            logMarkFrame = live
+        }
+
+        let masterDeck = SyncDeck(
+            frame: masterFrame,
+            bpm: masterGrid.bpm,
+            firstDownbeatFrame: masterGrid.firstDownbeatFrame,
+            sampleRate: masterGrid.sampleRate,
+            rate: masterRate
+        )
+        let slaveDeck = SyncDeck(
+            frame: slave.playhead,
+            bpm: slaveGrid.bpm,
+            firstDownbeatFrame: slaveGrid.firstDownbeatFrame,
+            sampleRate: slaveGrid.sampleRate,
+            rate: tempoMatch.rate
+        )
+        let nearest = PhaseSync.alignedFrame(
+            follower: slaveDeck,
+            leader: masterDeck,
+            leaderBeatsPerFollowerBeat: tempoMatch.leaderBeatsPerFollowerBeat,
+            fileLength: slave.frameCount
+        )
+        let alignedFrame = PhaseSync.closestEquivalent(
+            to: nearest,
+            inside: slave.loop,
+            near: slave.playhead,
+            framesPerBeat: slaveGrid.framesPerBeat
+        )
+
+        if let audio {
+            let mDiag = audio.latencyDiagnostics(tempoMaster)
+            let sDiag = audio.latencyDiagnostics(id)
+            let mPhase = String(format: "%.4f", masterGrid.phase(at: masterFrame))
+            let sPhase = String(format: "%.4f", slaveGrid.phase(at: alignedFrame))
+            let leadText = String(format: "%.2f", logLeadMs)
+            let skewText = String(format: "%.2f", logSkewMs)
+            let rateText = String(format: "%.5f", tempoMatch.rate)
+            let mBpmText = String(format: "%.3f", masterGrid.bpm)
+            let sBpmText = String(format: "%.3f", slaveGrid.bpm)
+            let mLatText = String(format: "%.2f", mDiag.timePitch * 1_000)
+            let sLatText = String(format: "%.2f", sDiag.timePitch * 1_000)
+            let outLatText = String(format: "%.2f", sDiag.output * 1_000)
+            let ioBufText = String(format: "%.2f", sDiag.ioBuffer * 1_000)
+            syncLog.info(
+                "engageSync follower=\(id.letter, privacy: .public) master=\(self.tempoMaster.letter, privacy: .public) playing=\(slave.isPlaying, privacy: .public)/\(master.isPlaying, privacy: .public) mBPM=\(mBpmText, privacy: .public) sBPM=\(sBpmText, privacy: .public) mAnchor=\(masterGrid.firstDownbeatFrame, privacy: .public) sAnchor=\(slaveGrid.firstDownbeatFrame, privacy: .public) rate=\(rateText, privacy: .public) markFrame=\(logMarkFrame, privacy: .public) markRendered=\(logMarkRendered, privacy: .public) markHost=\(logMarkHost, privacy: .public) hostValid=\(logMarkHostValid, privacy: .public) pending=\(logMarkPending, privacy: .public) startHost=\(startHost ?? 0, privacy: .public) leadMs=\(leadText, privacy: .public) skewMs=\(skewText, privacy: .public) mPitchLatMs=\(mLatText, privacy: .public) sPitchLatMs=\(sLatText, privacy: .public) outLatMs=\(outLatText, privacy: .public) ioBufMs=\(ioBufText, privacy: .public) masterTarget=\(masterFrame, privacy: .public) followerOld=\(slave.playhead, privacy: .public) followerTarget=\(alignedFrame, privacy: .public) mPhase=\(mPhase, privacy: .public) sPhase=\(sPhase, privacy: .public)"
+            )
+        }
+
+        phaseLock.reset()
+        lastPhaseTick = Date()
+        lastSyncedAt = Date()
+        loggedInitialLockError = false
+
+        let already = aligning
+        aligning = true
+        seek(id, toFrame: alignedFrame, startAtHostTime: state(id).isPlaying ? startHost : nil)
+        if !already { aligning = false }
+        return true
+    }
+
+    private func stepPhaseLock() {
+        let now = Date()
+        let dt = now.timeIntervalSince(lastPhaseTick)
+        lastPhaseTick = now
+        guard let followerID = syncLocked, followerID != tempoMaster, !aligning else { return }
+        guard now.timeIntervalSince(lastSyncedAt) >= SyncClock.scheduleLead + 0.08 else { return }
+        let master = state(tempoMaster)
+        let follower = state(followerID)
+        guard master.isPlaying, follower.isPlaying,
+              let masterGrid = master.beatGrid,
+              let followerGrid = follower.beatGrid,
+              let audio,
+              let mMark = audio.renderMark(tempoMaster),
+              let fMark = audio.renderMark(followerID),
+              !mMark.isPendingStart,
+              !fMark.isPendingStart else {
+            return
+        }
+
+        let masterRate = max(audio.playbackRate(tempoMaster), 0.0001)
+        guard case .match(let match) = TempoSync.plan(
+            sourceBPM: followerGrid.bpm,
+            targetEffectiveBPM: masterGrid.bpm * masterRate
+        ) else {
+            return
+        }
+        if abs(match.rate - follower.playbackRate) > 1e-6 {
+            update(followerID) { $0.playbackRate = match.rate }
+        }
+
+        let commonHost = max(mMark.hostTime, fMark.hostTime)
+        let mLatency = audio.playbackLatency(tempoMaster)
+        let fLatency = audio.playbackLatency(followerID)
+        let maxLatency = max(mLatency, fLatency)
+        let mAdvance = audio.seconds(from: mMark.hostTime, to: commonHost) + (maxLatency - mLatency)
+        let fAdvance = audio.seconds(from: fMark.hostTime, to: commonHost) + (maxLatency - fLatency)
+
+        let appliedFollowerRate = max(audio.playbackRate(followerID), 0.0001)
+        let mSchedule = audio.activeSchedule(tempoMaster)
+        let fSchedule = audio.activeSchedule(followerID)
+        let mFrame = mSchedule.isEmpty
+            ? mMark.frame + SyncClock.frameDelta(seconds: mAdvance, sampleRate: masterGrid.sampleRate, rate: masterRate)
+            : SyncClock.projectedFrame(
+                secondsAfter: mAdvance,
+                renderedFrames: mMark.renderedFrames,
+                schedule: mSchedule,
+                sampleRate: masterGrid.sampleRate,
+                rate: masterRate
+            )
+        let fFrame = fSchedule.isEmpty
+            ? fMark.frame + SyncClock.frameDelta(seconds: fAdvance, sampleRate: followerGrid.sampleRate, rate: appliedFollowerRate)
+            : SyncClock.projectedFrame(
+                secondsAfter: fAdvance,
+                renderedFrames: fMark.renderedFrames,
+                schedule: fSchedule,
+                sampleRate: followerGrid.sampleRate,
+                rate: appliedFollowerRate
+            )
+
+        let errorSeconds = PhaseSync.phaseErrorSeconds(
+            follower: SyncDeck(
+                frame: fFrame,
+                bpm: followerGrid.bpm,
+                firstDownbeatFrame: followerGrid.firstDownbeatFrame,
+                sampleRate: followerGrid.sampleRate,
+                rate: match.rate
+            ),
+            leader: SyncDeck(
+                frame: mFrame,
+                bpm: masterGrid.bpm,
+                firstDownbeatFrame: masterGrid.firstDownbeatFrame,
+                sampleRate: masterGrid.sampleRate,
+                rate: masterRate
+            ),
+            leaderBeatsPerFollowerBeat: match.leaderBeatsPerFollowerBeat
+        )
+
+        let adjusted = phaseLock.adjustedRate(baseRate: match.rate, phaseErrorSeconds: errorSeconds, dt: dt)
+        if abs(adjusted - appliedFollowerRate) > 1e-4 {
+            audio.setPlaybackRate(followerID, rate: adjusted)
+        }
+
+        if !loggedInitialLockError || now.timeIntervalSince(lastPhaseLog) >= 1.0 {
+            loggedInitialLockError = true
+            lastPhaseLog = now
+            let errMs = String(format: "%.2f", errorSeconds * 1_000)
+            let baseText = String(format: "%.5f", match.rate)
+            let appliedText = String(format: "%.5f", adjusted)
+            let trimText = String(format: "%.5f", phaseLock.integralTrim)
+            syncLog.info(
+                "phaseLock follower=\(followerID.letter, privacy: .public) errMs=\(errMs, privacy: .public) baseRate=\(baseText, privacy: .public) appliedRate=\(appliedText, privacy: .public) iTrim=\(trimText, privacy: .public) mFrame=\(mFrame, privacy: .public) fFrame=\(fFrame, privacy: .public)"
+            )
         }
     }
 
-    private func realignLockedDeck(afterChangeTo id: DeckID) {
+    private func realignLockedDeck(
+        afterChangeTo id: DeckID,
+        forcedMasterStart: (frame: Int, hostTime: UInt64)? = nil
+    ) {
         guard let locked = syncLocked, !aligning else { return }
         guard id == locked || id == tempoMaster else { return }
         aligning = true
         defer { aligning = false }
-        if !engageSync(locked) {
+        if !engageSync(locked, forcedMasterStart: id == tempoMaster ? forcedMasterStart : nil) {
             syncLocked = nil
+            phaseLock.reset()
         }
     }
 
@@ -569,7 +834,10 @@ final class MixerModel: ObservableObject {
         guard tempoMaster == id || !state(tempoMaster).isPlaying else { return }
         guard !state(id.other).isPlaying else { return }
         tempoMaster = id
-        if syncLocked == id { syncLocked = nil }
+        if syncLocked == id {
+            syncLocked = nil
+            phaseLock.reset()
+        }
     }
 
     /// When the master stops and the other deck is still going, that deck takes over.
@@ -577,11 +845,15 @@ final class MixerModel: ObservableObject {
         guard tempoMaster == id, state(id.other).isPlaying else { return }
         tempoMaster = id.other
         masterPinned = false
-        if syncLocked == id.other { syncLocked = nil }
+        if syncLocked == id.other {
+            syncLocked = nil
+            phaseLock.reset()
+            audio?.setPlaybackRate(id.other, rate: state(id.other).playbackRate)
+        }
     }
 
     private func capturePlayhead(_ id: DeckID, into deck: inout DeckState) {
-        if deck.isPlaying, let frame = audio?.playhead(id) {
+        if deck.isPlaying, audio?.isNodePlaying(id) == true, let frame = audio?.playhead(id) {
             deck.playhead = frame
         }
     }

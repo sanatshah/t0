@@ -164,7 +164,10 @@ final class TempoSyncTests: XCTestCase {
         XCTAssertEqual(frame, 23_050)
     }
 
-    func testNudgeClampsInsideTheFile() {
+    func testNudgeWrapsInsideTheFileToPreservePhase() {
+        // 120 BPM at 1 kHz is 500 frames per beat. Leader at 400 (phase 0.8),
+        // follower near start at 10. Shortest move (-110 -> -100) goes past 0,
+        // so it steps forward by one beat to 400 and stays dead on-beat.
         let leader = deck(frame: 400, bpm: 120)
         let follower = deck(frame: 10, bpm: 120)
         let frame = PhaseSync.alignedFrame(
@@ -173,7 +176,76 @@ final class TempoSyncTests: XCTestCase {
             leaderBeatsPerFollowerBeat: 1,
             fileLength: 20_000
         )
-        XCTAssertEqual(frame, 0)
+        XCTAssertEqual(frame, 400)
+        XCTAssertEqual(PhaseSync.framesIntoBeat(frame, grid: grid(bpm: 120)), 400)
+
+        // Fresh track at frame 0 when master is in the second half of its beat.
+        let fromZero = PhaseSync.alignedFrame(
+            follower: deck(frame: 0, bpm: 120),
+            leader: deck(frame: 375, bpm: 120),
+            leaderBeatsPerFollowerBeat: 1,
+            fileLength: 20_000
+        )
+        XCTAssertEqual(fromZero, 375)
+
+        // Near the end of the file: steps back by a beat instead of clamping off-beat.
+        let nearEnd = PhaseSync.alignedFrame(
+            follower: deck(frame: 19_980, bpm: 120),
+            leader: deck(frame: 100, bpm: 120),
+            leaderBeatsPerFollowerBeat: 1,
+            fileLength: 20_000
+        )
+        XCTAssertEqual(nearEnd, 19_600)
+        XCTAssertEqual(PhaseSync.framesIntoBeat(nearEnd, grid: grid(bpm: 120)), 100)
+
+        // Only falls back to clamping if the file is shorter than one beat.
+        let tinyFile = PhaseSync.alignedFrame(
+            follower: deck(frame: 10, bpm: 120),
+            leader: deck(frame: 400, bpm: 120),
+            leaderBeatsPerFollowerBeat: 1,
+            fileLength: 200
+        )
+        XCTAssertEqual(tinyFile, 0)
+    }
+
+    func testPhaseErrorSecondsAccountsForPlaybackRate() {
+        // 120 BPM at rate 1.08 => 129.6 BPM effective => 0.462963 s/beat.
+        let sampleRate = 44_100.0
+        let rate = 1.08
+        let leader = SyncDeck(frame: 2_205, bpm: 120, firstDownbeatFrame: 0, sampleRate: sampleRate, rate: rate)
+        let follower = SyncDeck(frame: 0, bpm: 120, firstDownbeatFrame: 0, sampleRate: sampleRate, rate: rate)
+        let error = PhaseSync.phaseErrorSeconds(follower: follower, leader: leader, leaderBeatsPerFollowerBeat: 1)
+        // 2205 source frames at 44100 * 1.08 frames/s = 0.05 / 1.08 = 0.046296 s.
+        XCTAssertEqual(error, 0.05 / rate, accuracy: 1e-6)
+    }
+
+    func testProjectedFrameMapsRateNotOneAndWrapsLoops() {
+        let sampleRate = 44_100.0
+        let rate = 1.08
+        let plain = PlaybackSchedule.segments(from: 10_000, fileLength: 500_000, loop: nil)
+        let projected = SyncClock.projectedFrame(
+            secondsAfter: 0.12,
+            renderedFrames: 5_000,
+            schedule: plain,
+            sampleRate: sampleRate,
+            rate: rate
+        )
+        let expectedDelta = Int((0.12 * sampleRate * rate).rounded())
+        XCTAssertEqual(projected, 10_000 + 5_000 + expectedDelta)
+
+        // Rotated loop wrapping across its boundary at rate != 1.
+        let loop = SampleRange(startFrame: 20_000, lengthFrames: 4_000)
+        let loopSchedule = PlaybackSchedule.segments(from: 23_500, fileLength: 500_000, loop: loop)
+        let wrapped = SyncClock.projectedFrame(
+            secondsAfter: 0.10,
+            renderedFrames: 200,
+            schedule: loopSchedule,
+            sampleRate: sampleRate,
+            rate: 0.92
+        )
+        let delta = Int((0.10 * sampleRate * 0.92).rounded())
+        let expectedOffset = (3_500 + 200 + delta) % 4_000
+        XCTAssertEqual(wrapped, 20_000 + expectedOffset)
     }
 
     func testLoopEquivalentStaysInsideAndKeepsPhase() {

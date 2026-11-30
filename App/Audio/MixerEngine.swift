@@ -12,10 +12,15 @@ private struct FilterSmooth {
     var bandwidth = ChannelFilter.resonanceBandwidth
 }
 
+private let syncLog = Logger(subsystem: "com.deckmix.t0", category: "Sync")
+
 /// A player position and the host time at which that position was rendered.
 struct RenderMark {
     var frame: Int
+    var renderedFrames: Int
     var hostTime: UInt64
+    var isHostTimeValid: Bool
+    var isPendingStart: Bool
 }
 
 /// Each deck is player → time pitch → EQ → filter → fader → main mix (dry).
@@ -73,6 +78,10 @@ final class MixerEngine {
     private var lengthB = 0
     private var scheduleA: [ScheduledSegment] = []
     private var scheduleB: [ScheduledSegment] = []
+    private var scheduledStartA: RenderMark?
+    private var scheduledStartB: RenderMark?
+    private var appliedRateA = 1.0
+    private var appliedRateB = 1.0
     private var connectedFormat: AVAudioFormat?
     private let session = AVAudioSession.sharedInstance()
     private var echoSendOn = (a: false, b: false)
@@ -160,17 +169,21 @@ final class MixerEngine {
             readerA = reader
             lengthA = frameCount
             scheduleA = []
+            scheduledStartA = nil
         case .b:
             fileB = playback
             readerB = reader
             lengthB = frameCount
             scheduleB = []
+            scheduledStartB = nil
         }
     }
 
     func stop(_ deck: DeckID) {
         node(deck).stop()
+        timePitch(deck).reset()
         setSchedule([], for: deck)
+        setScheduledStart(nil, for: deck)
     }
 
     /// Playback rate for one deck. 1 is original speed. Pitch is forced back to 0
@@ -180,6 +193,18 @@ final class MixerEngine {
         let clamped = min(32, max(1.0 / 32.0, rate))
         unit.pitch = 0
         unit.rate = Float(clamped)
+        switch deck {
+        case .a: appliedRateA = clamped
+        case .b: appliedRateB = clamped
+        }
+    }
+
+    func playbackRate(_ deck: DeckID) -> Double {
+        deck == .a ? appliedRateA : appliedRateB
+    }
+
+    func activeSchedule(_ deck: DeckID) -> [ScheduledSegment] {
+        schedule(for: deck)
     }
 
     /// Stop, queue the schedule, and optionally start. Calling this is what
@@ -188,6 +213,10 @@ final class MixerEngine {
     /// playing the wrap is the node repeating samples, not a timer.
     /// The loop is still a whole number of source beats; `rate` only changes
     /// how fast those samples are pulled through the time-pitch unit.
+    ///
+    /// Segments are always scheduled with `at: nil` (player timeline 0) and any
+    /// future start host time is passed to `player.play(at:)` so `playerTime`
+    /// starts at 0 on the scheduled host time rather than offset by the lead.
     func setTransport(
         deck: DeckID,
         frame: Int,
@@ -196,22 +225,23 @@ final class MixerEngine {
         rate: Double,
         startAtHostTime: UInt64? = nil
     ) throws {
-        setPlaybackRate(deck, rate: rate)
         guard let file = playbackFile(deck), let reader = readerFile(deck) else { return }
         let length = storedLength(deck)
         guard length > 0 else { return }
         let segments = PlaybackSchedule.segments(from: frame, fileLength: length, loop: loop)
         let player = node(deck)
         player.stop()
-        let start = startAtHostTime.map { AVAudioTime(hostTime: $0) }
-        var placedStart = false
+        timePitch(deck).reset()
+        setPlaybackRate(deck, rate: rate)
+        setScheduledStart(nil, for: deck)
+
+        var firstSegmentLength = 0
         for segment in segments {
-            let when = placedStart ? nil : start
             if segment.loops {
                 let region = SampleRange(startFrame: segment.startFrame, lengthFrames: segment.lengthFrames)
                 let buffer = try loopBuffer(reader: reader, region: region, offset: segment.loopOffset)
-                player.scheduleBuffer(buffer, at: when, options: .loops, completionHandler: nil)
-                placedStart = true
+                player.scheduleBuffer(buffer, at: nil, options: .loops, completionHandler: nil)
+                if firstSegmentLength == 0 { firstSegmentLength = segment.lengthFrames }
             } else {
                 guard segment.lengthFrames > 0 else { continue }
                 guard segment.lengthFrames <= Int(UInt32.max) else { throw EngineError.sliceTooBig }
@@ -219,10 +249,10 @@ final class MixerEngine {
                     file,
                     startingFrame: AVAudioFramePosition(segment.startFrame),
                     frameCount: AVAudioFrameCount(segment.lengthFrames),
-                    at: when,
+                    at: nil,
                     completionHandler: nil
                 )
-                placedStart = true
+                if firstSegmentLength == 0 { firstSegmentLength = segment.lengthFrames }
             }
         }
         setSchedule(segments, for: deck)
@@ -231,28 +261,102 @@ final class MixerEngine {
             try session.setActive(true)
             try engine.start()
         }
-        player.play()
+        if firstSegmentLength > 0 {
+            player.prepare(withFrameCount: AVAudioFrameCount(min(8_192, firstSegmentLength)))
+        }
+        if let startAtHostTime {
+            let now = currentHostTime()
+            let ref = referenceHostTime()
+            let leadFromNowMs = String(format: "%.2f", seconds(from: now, to: startAtHostTime) * 1_000)
+            let leadFromRefMs = String(format: "%.2f", seconds(from: ref, to: startAtHostTime) * 1_000)
+            let rateText = String(format: "%.5f", rate)
+            let pitchLatMs = String(format: "%.2f", timePitch(deck).latency * 1_000)
+            syncLog.info(
+                "playAt deck=\(deck.letter, privacy: .public) frame=\(frame, privacy: .public) rate=\(rateText, privacy: .public) startHost=\(startAtHostTime, privacy: .public) nowHost=\(now, privacy: .public) leadNowMs=\(leadFromNowMs, privacy: .public) leadRefMs=\(leadFromRefMs, privacy: .public) pitchLatMs=\(pitchLatMs, privacy: .public)"
+            )
+            setScheduledStart(
+                RenderMark(
+                    frame: frame,
+                    renderedFrames: 0,
+                    hostTime: startAtHostTime,
+                    isHostTimeValid: true,
+                    isPendingStart: true
+                ),
+                for: deck
+            )
+            player.play(at: AVAudioTime(hostTime: startAtHostTime))
+        } else {
+            player.play()
+        }
     }
 
     /// Where the player had rendered, and the host time of that render.
-    /// Nil until the node has rendered once since it was scheduled.
+    /// While a future `play(at:)` start is pending (`playerTime < 0`), returns
+    /// that scheduled start mark so sync calls during the lead window stay exact.
     func renderMark(_ deck: DeckID) -> RenderMark? {
         let schedule = schedule(for: deck)
         guard !schedule.isEmpty else { return nil }
         let player = node(deck)
-        guard let nodeTime = player.lastRenderTime,
-              nodeTime.isHostTimeValid,
-              let playerTime = player.playerTime(forNodeTime: nodeTime),
-              playerTime.sampleTime >= 0 else {
-            return nil
+        if let nodeTime = player.lastRenderTime,
+           let playerTime = player.playerTime(forNodeTime: nodeTime),
+           playerTime.sampleTime >= 0 {
+            setScheduledStart(nil, for: deck)
+            let rendered = Int(playerTime.sampleTime)
+            let frame = PlayheadMapper.sourceFrame(renderedFrames: rendered, schedule: schedule)
+            if nodeTime.isHostTimeValid {
+                return RenderMark(
+                    frame: frame,
+                    renderedFrames: rendered,
+                    hostTime: nodeTime.hostTime,
+                    isHostTimeValid: true,
+                    isPendingStart: false
+                )
+            }
+            if let fallback = mix.lastRenderTime, fallback.isHostTimeValid {
+                return RenderMark(
+                    frame: frame,
+                    renderedFrames: rendered,
+                    hostTime: fallback.hostTime,
+                    isHostTimeValid: false,
+                    isPendingStart: false
+                )
+            }
+            return RenderMark(
+                frame: frame,
+                renderedFrames: rendered,
+                hostTime: currentHostTime(),
+                isHostTimeValid: false,
+                isPendingStart: false
+            )
         }
-        let frame = PlayheadMapper.sourceFrame(renderedFrames: Int(playerTime.sampleTime), schedule: schedule)
-        return RenderMark(frame: frame, hostTime: nodeTime.hostTime)
+        return scheduledStart(for: deck)
+    }
+
+    func currentHostTime() -> UInt64 {
+        mach_absolute_time()
+    }
+
+    /// Current render-timeline host time: at least `mach_absolute_time()`, and
+    /// at least `mix.lastRenderTime.hostTime` (which leads wall time by output
+    /// latency on Bluetooth/AirPods routes).
+    func referenceHostTime() -> UInt64 {
+        let now = currentHostTime()
+        if let mixTime = mix.lastRenderTime, mixTime.isHostTimeValid {
+            return max(now, mixTime.hostTime)
+        }
+        return now
     }
 
     func hostTime(secondsAfter seconds: Double, from hostTime: UInt64) -> UInt64 {
         let lead = seconds.isFinite ? max(0, seconds) : 0
         return hostTime &+ AVAudioTime.hostTime(forSeconds: lead)
+    }
+
+    func seconds(from start: UInt64, to end: UInt64) -> Double {
+        if end >= start {
+            return AVAudioTime.seconds(forHostTime: end - start)
+        }
+        return -AVAudioTime.seconds(forHostTime: start - end)
     }
 
     /// Delay from a deck's player to the mix, so a restarted follower can be
@@ -261,7 +365,26 @@ final class MixerEngine {
         timePitch(deck).latency + eq(deck).latency + channelFilter(deck).latency
     }
 
+    func latencyDiagnostics(_ deck: DeckID) -> (
+        timePitch: Double,
+        eq: Double,
+        filter: Double,
+        presentation: Double,
+        output: Double,
+        ioBuffer: Double
+    ) {
+        (
+            timePitch: timePitch(deck).latency,
+            eq: eq(deck).latency,
+            filter: channelFilter(deck).latency,
+            presentation: timePitch(deck).outputPresentationLatency,
+            output: session.outputLatency,
+            ioBuffer: session.ioBufferDuration
+        )
+    }
+
     func pause(_ deck: DeckID) {
+        setScheduledStart(nil, for: deck)
         node(deck).pause()
     }
 
@@ -859,6 +982,17 @@ final class MixerEngine {
         switch deck {
         case .a: scheduleA = schedule
         case .b: scheduleB = schedule
+        }
+    }
+
+    private func scheduledStart(for deck: DeckID) -> RenderMark? {
+        deck == .a ? scheduledStartA : scheduledStartB
+    }
+
+    private func setScheduledStart(_ mark: RenderMark?, for deck: DeckID) {
+        switch deck {
+        case .a: scheduledStartA = mark
+        case .b: scheduledStartB = mark
         }
     }
 
