@@ -37,9 +37,13 @@ struct RootView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("t0")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Theme.ink)
+            Image("Wordmark")
+                .resizable()
+                .interpolation(.high)
+                .antialiased(true)
+                .scaledToFit()
+                .frame(height: 16)
+                .accessibilityLabel("t0")
             Spacer(minLength: 8)
             pageButton("Mix", index: 0)
             pageButton("A", index: 1)

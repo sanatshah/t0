@@ -22,6 +22,20 @@
                ReferencedContainer = "container:DeckMix.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "E11E00000000000000000011"
+               BuildableName = "LiveActivity.appex"
+               BlueprintName = "LiveActivity"
+               ReferencedContainer = "container:DeckMix.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

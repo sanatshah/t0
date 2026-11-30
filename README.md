@@ -37,7 +37,7 @@ Swipe sideways between four pages, or tap **Mix**, **A**, **B**, and **FX** at t
 
 **FX.** A card for each effect. Echo is a damped repeat and Delay is a clean one. Each card has the beat length (1/4, 1/2, 3/4, 1), feedback, and an **FX1** / **FX2** switch. Tap a side to put the effect on that slot, or tap it again to take it off. A slot holds one effect, so assigning one replaces whatever was there. Echo starts on FX1 and Delay on FX2, and the choice is remembered. Both follow the master deck's tempo, or 120 if that deck has no beat. Moving an effect dips that return for a moment so it does not click.
 
-Audio keeps going when the screen locks or you leave the app, as long as a deck is actually playing. The silent switch does not mute it. Pause both decks and iOS is free to suspend the app. A phone call, or unplugging headphones, pauses playback.
+Audio keeps going when the screen locks or you leave the app, as long as a deck is actually playing. While something is playing, the lock screen and the Dynamic Island show the t0 mark, the track, and the master BPM. The lock screen player also uses that mark as its artwork. The silent switch does not mute it. Pause both decks and iOS is free to suspend the app. A phone call, or unplugging headphones, pauses playback.
 
 ## Tests
 
@@ -80,7 +80,7 @@ On a Mac, use the `swift` that comes with Xcode (`xcode-select` pointed at Xcode
 
 This copy was checked with `swift test` on Linux. Xcode and the iOS SDK are not available here, so the app target, `AVAudioEngine`, the file picker, and background audio were not compiled or heard. On the phone, in this order:
 
-1. Install, trust the developer certificate, and confirm t0 opens. The icon is a charcoal record on paper.
+1. Install, trust the developer certificate, and confirm t0 opens. The icon is a lowercase t0 in LED segments on cream, with an orange slash through the zero. The same mark sits at the top left of the app.
 2. On page A, load one song and play it through the phone speaker.
 3. On page B, load a second song. On Mix, move both channel volumes. Both songs should come out of the same speaker, and either fader at the bottom should silence that deck. Turn Low down on A and confirm the bass drops. Double-tap that knob and confirm the bass comes back. The meters on the outer edges of the strips should move with the music and ignore the channel fader. The return sliders are labeled Echo and Delay.
 4. On FX, put Delay on FX1. Echo should leave that slot, the Mix slider should say Delay, and the return should dip instead of clicking. Leave the app and come back. The assignment should still be there.
