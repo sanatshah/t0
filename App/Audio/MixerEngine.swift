@@ -26,9 +26,9 @@ struct RenderMark {
 /// Each deck is player → time pitch → EQ → filter → fader → main mix (dry).
 /// The filter sits before the fader, so it is in the post-fader FX sends too.
 /// A tap on each filter output is the pre-fader channel meter.
-/// The fader fans out into per-deck send mixers. FX1 is the first effect chain
-/// and FX2 is the second. Each slot can run echo or delay; the unit stays, and
-/// only its tone changes. The returns land on later buses of the main mix.
+/// The fader fans out into per-deck send mixers. FX1 through FX4 are four
+/// identical effect chains. Each slot can run echo or delay; the unit stays,
+/// and only its tone changes. The returns land on later buses of the main mix.
 /// Nothing feeds an effect back into a deck, so the graph has no cycle.
 /// Turning a send down stops new audio from entering that effect; the unit
 /// itself keeps running, so the tail rings out.
@@ -51,17 +51,8 @@ final class MixerEngine {
     let filterB = AVAudioUnitEQ(numberOfBands: 5)
     let faderA = AVAudioMixerNode()
     let faderB = AVAudioMixerNode()
-    /// One mixer per send so a channel can leave the effect without cutting the other channel or the tail.
-    let echoSendA = AVAudioMixerNode()
-    let echoSendB = AVAudioMixerNode()
-    let delaySendA = AVAudioMixerNode()
-    let delaySendB = AVAudioMixerNode()
-    let echoBus = AVAudioMixerNode()
-    let delayBus = AVAudioMixerNode()
-    let echo = AVAudioUnitDelay()
-    let delay = AVAudioUnitDelay()
-    let echoReturn = AVAudioMixerNode()
-    let delayReturn = AVAudioMixerNode()
+    /// One chain per FX slot. A channel can leave a slot without cutting the other channel or the tail.
+    private let fxChains: [FXSlotChain]
     let mix = AVAudioMixerNode()
 
     var onRemotePlay: (() -> Void)?
@@ -84,10 +75,6 @@ final class MixerEngine {
     private var appliedRateB = 1.0
     private var connectedFormat: AVAudioFormat?
     private let session = AVAudioSession.sharedInstance()
-    private var echoSendOn = (a: false, b: false)
-    private var delaySendOn = (a: false, b: false)
-    private var fx1Ramp = SlotRamp(kind: .echo, wet: 0.45)
-    private var fx2Ramp = SlotRamp(kind: .delay, wet: 0.45)
     private let probeA = MeterProbe()
     private let probeB = MeterProbe()
     private var smoothTimer: Timer?
@@ -101,6 +88,10 @@ final class MixerEngine {
     private var filterNowB = FilterSmooth()
 
     init() throws {
+        fxChains = FXSlotID.allCases.enumerated().map { offset, slot in
+            let kind: EffectKind? = slot == .fx1 ? .echo : slot == .fx2 ? .delay : nil
+            return FXSlotChain(kind: kind, wet: 0.45, mixBus: AVAudioNodeBus(2 + offset))
+        }
         try session.setCategory(.playback, mode: .default, options: [])
         try? session.setPreferredIOBufferDuration(0.005)
         try session.setActive(true)
@@ -111,8 +102,13 @@ final class MixerEngine {
         configure(eqB)
         configureFilter(filterA)
         configureFilter(filterB)
-        configureEcho(echo)
-        configureDelay(delay)
+        for chain in fxChains {
+            if chain.ramp.kind == .echo {
+                configureEcho(chain.unit)
+            } else {
+                configureDelay(chain.unit)
+            }
+        }
         engine.attach(playerA)
         engine.attach(playerB)
         engine.attach(pitchA)
@@ -123,16 +119,13 @@ final class MixerEngine {
         engine.attach(filterB)
         engine.attach(faderA)
         engine.attach(faderB)
-        engine.attach(echoSendA)
-        engine.attach(echoSendB)
-        engine.attach(delaySendA)
-        engine.attach(delaySendB)
-        engine.attach(echoBus)
-        engine.attach(delayBus)
-        engine.attach(echo)
-        engine.attach(delay)
-        engine.attach(echoReturn)
-        engine.attach(delayReturn)
+        for chain in fxChains {
+            engine.attach(chain.sendA)
+            engine.attach(chain.sendB)
+            engine.attach(chain.bus)
+            engine.attach(chain.unit)
+            engine.attach(chain.returnNode)
+        }
         engine.attach(mix)
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 2) else {
             throw EngineError.unexpectedFormat
@@ -448,56 +441,43 @@ final class MixerEngine {
         }
     }
 
-    func setFX1Send(_ deck: DeckID, enabled: Bool) {
+    func setSend(_ slot: FXSlotID, deck: DeckID, enabled: Bool) {
+        let chain = chain(slot)
         switch deck {
-        case .a: echoSendOn.a = enabled
-        case .b: echoSendOn.b = enabled
-        }
-        applyEffectGains()
-    }
-
-    func setFX2Send(_ deck: DeckID, enabled: Bool) {
-        switch deck {
-        case .a: delaySendOn.a = enabled
-        case .b: delaySendOn.b = enabled
+        case .a: chain.sendOn.a = enabled
+        case .b: chain.sendOn.b = enabled
         }
         applyEffectGains()
     }
 
     /// Wet return level, 0...1. The dry deck path is not turned down.
-    func setFX1Wet(_ value: Double) {
-        fx1Ramp.wet = Float(EffectTiming.wet(value))
-        applyEffectGains()
-    }
-
-    func setFX2Wet(_ value: Double) {
-        fx2Ramp.wet = Float(EffectTiming.wet(value))
+    func setWet(_ slot: FXSlotID, _ value: Double) {
+        chain(slot).ramp.wet = Float(EffectTiming.wet(value))
         applyEffectGains()
     }
 
     /// `value` is 0...1. The unit wants percent.
-    func setFX1Feedback(_ value: Double) {
-        echo.feedback = Float(EffectTiming.feedback(value) * 100)
+    func setFeedback(_ slot: FXSlotID, _ value: Double) {
+        chain(slot).unit.feedback = Float(EffectTiming.feedback(value) * 100)
     }
 
-    func setFX2Feedback(_ value: Double) {
-        delay.feedback = Float(EffectTiming.feedback(value) * 100)
-    }
-
-    func setEffectTimes(fx1: Double, fx2: Double) {
-        echo.delayTime = clampedDelay(fx1)
-        delay.delayTime = clampedDelay(fx2)
+    /// One delay time per slot, in `FXSlotID.allCases` order.
+    func setEffectTimes(_ times: [Double]) {
+        for (chain, time) in zip(fxChains, times) {
+            chain.unit.delayTime = clampedDelay(time)
+        }
     }
 
     /// `ramp` ducks the return, changes the slot's tone, then brings the return back.
     /// Nil clears the slot and leaves the return down. Pass false at launch.
     func setFXKind(_ slot: FXSlotID, _ kind: EffectKind?, ramp: Bool) {
-        switch slot {
-        case .fx1:
-            updateKind(kind, ramp: &fx1Ramp, unit: echo, returnNode: echoReturn, animated: ramp)
-        case .fx2:
-            updateKind(kind, ramp: &fx2Ramp, unit: delay, returnNode: delayReturn, animated: ramp)
-        }
+        let chain = chain(slot)
+        updateKind(kind, ramp: &chain.ramp, unit: chain.unit, returnNode: chain.returnNode, animated: ramp)
+    }
+
+    private func chain(_ slot: FXSlotID) -> FXSlotChain {
+        let index = FXSlotID.allCases.firstIndex(of: slot) ?? 0
+        return fxChains[index]
     }
 
     /// Latest pre-fader levels. Safe to call from the main thread.
@@ -527,33 +507,21 @@ final class MixerEngine {
         engine.connect(pitchA, to: eqA, format: format)
         engine.connect(eqA, to: filterA, format: format)
         engine.connect(filterA, to: faderA, format: format)
-        engine.connect(faderA, to: [
-            AVAudioConnectionPoint(node: mix, bus: 0),
-            AVAudioConnectionPoint(node: echoSendA, bus: 0),
-            AVAudioConnectionPoint(node: delaySendA, bus: 0),
-        ], fromBus: 0, format: format)
+        connectFader(faderA, toMixBus: 0, sends: fxChains.map(\.sendA), format: format)
 
         engine.connect(playerB, to: pitchB, format: format)
         engine.connect(pitchB, to: eqB, format: format)
         engine.connect(eqB, to: filterB, format: format)
         engine.connect(filterB, to: faderB, format: format)
-        engine.connect(faderB, to: [
-            AVAudioConnectionPoint(node: mix, bus: 1),
-            AVAudioConnectionPoint(node: echoSendB, bus: 0),
-            AVAudioConnectionPoint(node: delaySendB, bus: 0),
-        ], fromBus: 0, format: format)
+        connectFader(faderB, toMixBus: 1, sends: fxChains.map(\.sendB), format: format)
 
-        engine.connect(echoSendA, to: echoBus, fromBus: 0, toBus: 0, format: format)
-        engine.connect(echoSendB, to: echoBus, fromBus: 0, toBus: 1, format: format)
-        engine.connect(echoBus, to: echo, format: format)
-        engine.connect(echo, to: echoReturn, format: format)
-        engine.connect(echoReturn, to: mix, fromBus: 0, toBus: 2, format: format)
-
-        engine.connect(delaySendA, to: delayBus, fromBus: 0, toBus: 0, format: format)
-        engine.connect(delaySendB, to: delayBus, fromBus: 0, toBus: 1, format: format)
-        engine.connect(delayBus, to: delay, format: format)
-        engine.connect(delay, to: delayReturn, format: format)
-        engine.connect(delayReturn, to: mix, fromBus: 0, toBus: 3, format: format)
+        for chain in fxChains {
+            engine.connect(chain.sendA, to: chain.bus, fromBus: 0, toBus: 0, format: format)
+            engine.connect(chain.sendB, to: chain.bus, fromBus: 0, toBus: 1, format: format)
+            engine.connect(chain.bus, to: chain.unit, format: format)
+            engine.connect(chain.unit, to: chain.returnNode, format: format)
+            engine.connect(chain.returnNode, to: mix, fromBus: 0, toBus: chain.mixBus, format: format)
+        }
 
         engine.connect(mix, to: engine.mainMixerNode, format: format)
         connectedFormat = format
@@ -562,18 +530,25 @@ final class MixerEngine {
         applyEffectGains()
     }
 
+    private func connectFader(
+        _ fader: AVAudioMixerNode,
+        toMixBus mixBus: AVAudioNodeBus,
+        sends: [AVAudioMixerNode],
+        format: AVAudioFormat
+    ) {
+        var points = [AVAudioConnectionPoint(node: mix, bus: mixBus)]
+        points.append(contentsOf: sends.map { AVAudioConnectionPoint(node: $0, bus: 0) })
+        engine.connect(fader, to: points, fromBus: 0, format: format)
+    }
+
     private func applyEffectGains() {
-        echoSendA.outputVolume = echoSendOn.a ? 1 : 0
-        echoSendB.outputVolume = echoSendOn.b ? 1 : 0
-        delaySendA.outputVolume = delaySendOn.a ? 1 : 0
-        delaySendB.outputVolume = delaySendOn.b ? 1 : 0
-        if fx1Ramp.phase == .idle {
-            fx1Ramp.gain = fx1Ramp.kind == nil ? 0 : fx1Ramp.wet
-            echoReturn.outputVolume = fx1Ramp.gain
-        }
-        if fx2Ramp.phase == .idle {
-            fx2Ramp.gain = fx2Ramp.kind == nil ? 0 : fx2Ramp.wet
-            delayReturn.outputVolume = fx2Ramp.gain
+        for chain in fxChains {
+            chain.sendA.outputVolume = chain.sendOn.a ? 1 : 0
+            chain.sendB.outputVolume = chain.sendOn.b ? 1 : 0
+            if chain.ramp.phase == .idle {
+                chain.ramp.gain = chain.ramp.kind == nil ? 0 : chain.ramp.wet
+                chain.returnNode.outputVolume = chain.ramp.gain
+            }
         }
     }
 
@@ -626,8 +601,9 @@ final class MixerEngine {
     }
 
     private func stepFXRamps() {
-        stepRamp(&fx1Ramp, unit: echo, returnNode: echoReturn)
-        stepRamp(&fx2Ramp, unit: delay, returnNode: delayReturn)
+        for chain in fxChains {
+            stepRamp(&chain.ramp, unit: chain.unit, returnNode: chain.returnNode)
+        }
     }
 
     private func stepRamp(_ ramp: inout SlotRamp, unit: AVAudioUnitDelay, returnNode: AVAudioMixerNode) {
@@ -859,16 +835,13 @@ final class MixerEngine {
         engine.disconnectNodeOutput(filterB)
         engine.disconnectNodeOutput(faderA)
         engine.disconnectNodeOutput(faderB)
-        engine.disconnectNodeOutput(echoSendA)
-        engine.disconnectNodeOutput(echoSendB)
-        engine.disconnectNodeOutput(delaySendA)
-        engine.disconnectNodeOutput(delaySendB)
-        engine.disconnectNodeOutput(echoBus)
-        engine.disconnectNodeOutput(delayBus)
-        engine.disconnectNodeOutput(echo)
-        engine.disconnectNodeOutput(delay)
-        engine.disconnectNodeOutput(echoReturn)
-        engine.disconnectNodeOutput(delayReturn)
+        for chain in fxChains {
+            engine.disconnectNodeOutput(chain.sendA)
+            engine.disconnectNodeOutput(chain.sendB)
+            engine.disconnectNodeOutput(chain.bus)
+            engine.disconnectNodeOutput(chain.unit)
+            engine.disconnectNodeOutput(chain.returnNode)
+        }
         engine.disconnectNodeOutput(mix)
         connect(format)
         installMeterTaps()
@@ -1101,6 +1074,23 @@ private struct SlotRamp {
         self.kind = kind
         self.wet = wet
         self.gain = kind == nil ? 0 : wet
+    }
+}
+
+/// Post-fader send for one FX slot: both decks, one effect, one return into the mix.
+private final class FXSlotChain {
+    let sendA = AVAudioMixerNode()
+    let sendB = AVAudioMixerNode()
+    let bus = AVAudioMixerNode()
+    let unit = AVAudioUnitDelay()
+    let returnNode = AVAudioMixerNode()
+    var sendOn = (a: false, b: false)
+    var ramp: SlotRamp
+    let mixBus: AVAudioNodeBus
+
+    init(kind: EffectKind?, wet: Float, mixBus: AVAudioNodeBus) {
+        self.ramp = SlotRamp(kind: kind, wet: wet)
+        self.mixBus = mixBus
     }
 }
 

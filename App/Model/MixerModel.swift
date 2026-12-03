@@ -16,9 +16,12 @@ final class MixerModel: ObservableObject {
     /// Tempo reference. Deck A until something else is playing, or until the user picks one.
     @Published private(set) var tempoMaster: DeckID = .a
     /// The deck whose rate and phase stay locked to `tempoMaster`. Never the master itself.
+    /// The non-master deck while its grid can lock to the master. Always-on; there is no Sync button.
     @Published private(set) var syncLocked: DeckID?
     @Published var fx1Wet = 0.45
     @Published var fx2Wet = 0.45
+    @Published var fx3Wet = 0.45
+    @Published var fx4Wet = 0.45
     @Published private(set) var assignment: FXAssignment
     @Published private(set) var parameters: [EffectKind: EffectParameters]
     /// Lit LED counts for the pre-fader stereo meters. Updated when a segment changes.
@@ -36,8 +39,7 @@ final class MixerModel: ObservableObject {
     private var pausedByRemote: [DeckID] = []
     private var resumeAfterInterruption: [DeckID] = []
     private var transportLock = false
-    private var lastFX1Time = -1.0
-    private var lastFX2Time = -1.0
+    private var lastFXTime = Array(repeating: -1.0, count: FXSlotID.allCases.count)
     private var terminateObserver: NSObjectProtocol?
     private var meterEnvA = (left: MeterEnvelope(), right: MeterEnvelope())
     private var meterEnvB = (left: MeterEnvelope(), right: MeterEnvelope())
@@ -48,16 +50,17 @@ final class MixerModel: ObservableObject {
     private var lastSyncedAt = Date.distantPast
     private var loggedInitialLockError = false
 
-    private static let fx1KindKey = "t0.fx1.kind"
-    private static let fx2KindKey = "t0.fx2.kind"
+    private static func fxKindKey(_ slot: FXSlotID) -> String { "t0.\(slot.rawValue).kind" }
     /// How long a meter peak segment stays after the bar falls.
     private static let meterHold = 0.7
 
     init() {
         let defaults = UserDefaults.standard
         assignment = FXMapping.assignment(
-            fx1: defaults.string(forKey: Self.fx1KindKey),
-            fx2: defaults.string(forKey: Self.fx2KindKey)
+            fx1: defaults.string(forKey: Self.fxKindKey(.fx1)),
+            fx2: defaults.string(forKey: Self.fxKindKey(.fx2)),
+            fx3: defaults.string(forKey: Self.fxKindKey(.fx3)),
+            fx4: defaults.string(forKey: Self.fxKindKey(.fx4))
         )
         parameters = Dictionary(uniqueKeysWithValues: EffectKind.allCases.map { ($0, $0.defaults) })
     }
@@ -85,8 +88,9 @@ final class MixerModel: ObservableObject {
             pushSends()
             pushEffectLevels()
             pushEffectClock(force: true)
-            engine.setFXKind(.fx1, assignment.fx1, ramp: false)
-            engine.setFXKind(.fx2, assignment.fx2, ramp: false)
+            for slot in FXSlotID.allCases {
+                engine.setFXKind(slot, assignment.kind(on: slot), ramp: false)
+            }
         } catch {
             errorMessage = "Audio didn't start. Force-quit t0 and open it again."
         }
@@ -151,12 +155,16 @@ final class MixerModel: ObservableObject {
         deck.playStartedAt = Date()
         deck.isPlaying = true
         write(deck, to: id)
-        if syncLocked == id, tempoMaster != id {
+        if id != tempoMaster, state(id).beatGrid != nil, state(tempoMaster).beatGrid != nil {
             if engageSync(id) {
+                syncLocked = id
                 refreshNowPlaying()
                 return
             }
             syncLocked = nil
+            phaseLock.reset()
+        } else if id == tempoMaster {
+            ensureFollowerSync()
         }
         do {
             if queued[id] == true {
@@ -297,24 +305,41 @@ final class MixerModel: ObservableObject {
         setFilter(id, position: ChannelFilter.centerPosition)
     }
 
-    func setFX1Send(_ id: DeckID, _ enabled: Bool) {
-        update(id) { $0.fx1Send = enabled }
-        audio?.setFX1Send(id, enabled: enabled)
+    /// EQ flat, filter centered, every send off. The fader, track, and transport stay.
+    func resetChannel(_ id: DeckID) {
+        Haptics.tap(.light)
+        for band in EQBand.allCases {
+            setEQ(id, band: band, gain: ChannelEQ.unityGainDB)
+        }
+        resetFilter(id)
+        for slot in FXSlotID.allCases {
+            setSend(id, slot, false)
+        }
     }
 
-    func setFX2Send(_ id: DeckID, _ enabled: Bool) {
-        update(id) { $0.fx2Send = enabled }
-        audio?.setFX2Send(id, enabled: enabled)
+    func setSend(_ id: DeckID, _ slot: FXSlotID, _ enabled: Bool) {
+        update(id) { $0.setFXSend(slot, enabled) }
+        audio?.setSend(slot, deck: id, enabled: enabled)
     }
 
-    func setFX1Wet(_ value: Double) {
-        fx1Wet = EffectTiming.wet(value)
-        audio?.setFX1Wet(fx1Wet)
+    func wet(_ slot: FXSlotID) -> Double {
+        switch slot {
+        case .fx1: return fx1Wet
+        case .fx2: return fx2Wet
+        case .fx3: return fx3Wet
+        case .fx4: return fx4Wet
+        }
     }
 
-    func setFX2Wet(_ value: Double) {
-        fx2Wet = EffectTiming.wet(value)
-        audio?.setFX2Wet(fx2Wet)
+    func setWet(_ slot: FXSlotID, _ value: Double) {
+        let wet = EffectTiming.wet(value)
+        switch slot {
+        case .fx1: fx1Wet = wet
+        case .fx2: fx2Wet = wet
+        case .fx3: fx3Wet = wet
+        case .fx4: fx4Wet = wet
+        }
+        audio?.setWet(slot, wet)
     }
 
     func returnTitle(for slot: FXSlotID) -> String {
@@ -341,8 +366,9 @@ final class MixerModel: ObservableObject {
         let previous = assignment
         assignment = next
         let defaults = UserDefaults.standard
-        defaults.set(FXMapping.store(next.fx1), forKey: Self.fx1KindKey)
-        defaults.set(FXMapping.store(next.fx2), forKey: Self.fx2KindKey)
+        for slot in FXSlotID.allCases {
+            defaults.set(FXMapping.store(next.kind(on: slot)), forKey: Self.fxKindKey(slot))
+        }
         for id in FXSlotID.allCases where previous.kind(on: id) != next.kind(on: id) {
             audio?.setFXKind(id, next.kind(on: id), ramp: true)
             if let assigned = next.kind(on: id) {
@@ -377,20 +403,6 @@ final class MixerModel: ObservableObject {
 
     func isMaster(_ id: DeckID) -> Bool { tempoMaster == id }
 
-    func isSyncLocked(_ id: DeckID) -> Bool { syncLocked == id }
-
-    /// The slave can lock. The master is the reference, so its own Sync button does nothing.
-    func canSync(_ id: DeckID) -> Bool {
-        guard id != tempoMaster else { return false }
-        let slave = state(id)
-        let master = state(tempoMaster)
-        guard slave.hasTrack, master.hasTrack else { return false }
-        guard !slave.isAnalyzing, !master.isAnalyzing else { return false }
-        guard let slaveGrid = slave.beatGrid, slaveGrid.bpm > 0 else { return false }
-        guard let masterGrid = master.beatGrid, masterGrid.bpm > 0 else { return false }
-        return true
-    }
-
     func syncNote(_ id: DeckID) -> String? {
         syncNotes[id]
     }
@@ -399,37 +411,56 @@ final class MixerModel: ObservableObject {
         guard tempoMaster != id else { return }
         tempoMaster = id
         masterPinned = true
-        if syncLocked == id {
-            syncLocked = nil
-            phaseLock.reset()
-            audio?.setPlaybackRate(id, rate: state(id).playbackRate)
-        }
+        syncLocked = nil
+        phaseLock.reset()
+        clearSyncNote(id)
+        update(id) { $0.playbackRate = 1 }
+        audio?.setPlaybackRate(id, rate: 1)
+        ensureFollowerSync()
         Haptics.tap()
     }
 
-    /// Turn the lock on or off. On locks the rate and the beat phase to the master.
-    /// A tempo more than ±16% away, after half and double time, does not lock.
-    func toggleSync(_ id: DeckID) {
-        if tempoMaster == id { return }
-        if syncLocked == id {
-            syncLocked = nil
-            phaseLock.reset()
-            audio?.setPlaybackRate(id, rate: state(id).playbackRate)
-            clearSyncNote(id)
-            Haptics.tap()
-            return
+    /// Loads a song already in the library. Tap uses the deck that is not playing.
+    func loadLibrary(_ entry: LibraryEntry, into explicit: DeckID? = nil) {
+        let deck = explicit ?? preferredDeck()
+        selectedDeck = deck
+        let token = UUID()
+        loadTokens[deck] = token
+        update(deck) { $0.isAnalyzing = true }
+        Task.detached { [weak self] in
+            let result: Result<TrackLoader.LoadedTrack, Error>
+            do {
+                result = .success(try TrackLoader.loadStored(entry))
+            } catch {
+                result = .failure(error)
+            }
+            await MainActor.run { [weak self] in
+                self?.finishImport(result, into: deck, token: token)
+            }
         }
-        guard canSync(id) else { return }
-        if engageSync(id) {
-            syncLocked = id
-            Haptics.tap(.medium)
-        }
+    }
+
+    func preferredDeck() -> DeckID {
+        let a = state(.a).isPlaying
+        let b = state(.b).isPlaying
+        if a && !b { return .b }
+        if b && !a { return .a }
+        return .a
+    }
+
+    func libraryEntries() -> [LibraryEntry] {
+        LibraryIndex.entries()
     }
 
     private func finishImport(_ result: Result<TrackLoader.LoadedTrack, Error>, into id: DeckID, token: UUID) {
         guard loadTokens[id] == token else {
             if case .success(let loaded) = result {
-                try? FileManager.default.removeItem(at: loaded.fileURL)
+                let name = loaded.fileURL.lastPathComponent
+                let kept = LibraryIndex.entry(id: loaded.libraryID) != nil
+                    || LibraryIndex.entries().contains { $0.fileName == name }
+                if !kept {
+                    try? FileManager.default.removeItem(at: loaded.fileURL)
+                }
             }
             return
         }
@@ -465,6 +496,7 @@ final class MixerModel: ObservableObject {
             deck.tap = TapTempo()
             deck.playStartedAt = .distantPast
             deck.playbackRate = 1
+            deck.musicalKey = loaded.keyLabel
             clearSyncNote(id)
             audio?.setPlaybackRate(id, rate: 1)
             if let detection = loaded.detection {
@@ -489,17 +521,31 @@ final class MixerModel: ObservableObject {
                     "loaded deck=\(id.letter, privacy: .public) title=\(loaded.title, privacy: .public) bpm=nil sr=\(loaded.sampleRate, privacy: .public) frames=\(loaded.frameCount, privacy: .public)"
                 )
             }
-            let relock = syncLocked
-            if syncLocked == id {
-                syncLocked = nil
-                phaseLock.reset()
-            }
+            syncLocked = nil
+            phaseLock.reset()
             write(deck, to: id)
-            if let relock, relock != id, tempoMaster == id {
-                if !engageSync(relock) { syncLocked = nil }
-            }
+            LibraryIndex.upsert(LibraryEntry(
+                id: loaded.libraryID,
+                title: loaded.title,
+                artist: loaded.artist,
+                duration: Double(loaded.frameCount) / loaded.sampleRate,
+                bpm: loaded.detection?.bpm,
+                confidence: loaded.detection?.confidence,
+                firstDownbeatFrame: loaded.detection?.firstDownbeatFrame,
+                sampleRate: loaded.sampleRate,
+                frameCount: loaded.frameCount,
+                keyLabel: loaded.keyLabel,
+                fileName: loaded.fileURL.lastPathComponent,
+                sourceBytes: loaded.sourceBytes,
+                sourceModified: loaded.sourceModified
+            ))
+            ensureFollowerSync()
             if let previous, previous != loaded.fileURL {
-                try? FileManager.default.removeItem(at: previous)
+                let name = previous.lastPathComponent
+                let kept = LibraryIndex.entries().contains { $0.fileName == name }
+                if !kept {
+                    try? FileManager.default.removeItem(at: previous)
+                }
             }
             pushGains()
             refreshNowPlaying()
@@ -567,8 +613,12 @@ final class MixerModel: ObservableObject {
         case .unavailable:
             return false
         case .outOfRange:
-            Haptics.warn()
-            showSyncNote(id, "Too far")
+            showSyncNote(id, "Too far", sticky: true)
+            if abs(slave.playbackRate - 1) > 0.0001 {
+                slave.playbackRate = 1
+                write(slave, to: id)
+                audio?.setPlaybackRate(id, rate: 1)
+            }
             return false
         case .match(let match):
             tempoMatch = match
@@ -834,10 +884,8 @@ final class MixerModel: ObservableObject {
         guard tempoMaster == id || !state(tempoMaster).isPlaying else { return }
         guard !state(id.other).isPlaying else { return }
         tempoMaster = id
-        if syncLocked == id {
-            syncLocked = nil
-            phaseLock.reset()
-        }
+        syncLocked = nil
+        phaseLock.reset()
     }
 
     /// When the master stops and the other deck is still going, that deck takes over.
@@ -845,11 +893,9 @@ final class MixerModel: ObservableObject {
         guard tempoMaster == id, state(id.other).isPlaying else { return }
         tempoMaster = id.other
         masterPinned = false
-        if syncLocked == id.other {
-            syncLocked = nil
-            phaseLock.reset()
-            audio?.setPlaybackRate(id.other, rate: state(id.other).playbackRate)
-        }
+        syncLocked = nil
+        phaseLock.reset()
+        ensureFollowerSync()
     }
 
     private func capturePlayhead(_ id: DeckID, into deck: inout DeckState) {
@@ -944,37 +990,34 @@ final class MixerModel: ObservableObject {
     }
 
     private func pushSends() {
-        audio?.setFX1Send(.a, enabled: deckA.fx1Send)
-        audio?.setFX1Send(.b, enabled: deckB.fx1Send)
-        audio?.setFX2Send(.a, enabled: deckA.fx2Send)
-        audio?.setFX2Send(.b, enabled: deckB.fx2Send)
+        for id in DeckID.allCases {
+            for slot in FXSlotID.allCases {
+                audio?.setSend(slot, deck: id, enabled: state(id).fxSend(slot))
+            }
+        }
     }
 
     private func pushEffectLevels() {
-        audio?.setFX1Wet(fx1Wet)
-        audio?.setFX2Wet(fx2Wet)
-        if let kind = assignment.fx1 { pushFeedback(kind) }
-        if let kind = assignment.fx2 { pushFeedback(kind) }
+        for slot in FXSlotID.allCases {
+            audio?.setWet(slot, wet(slot))
+            if let kind = assignment.kind(on: slot) {
+                pushFeedback(kind)
+            }
+        }
     }
 
     private func pushFeedback(_ kind: EffectKind) {
         guard let slot = assignment.slot(of: kind) else { return }
-        let value = parameters(for: kind).feedback
-        switch slot {
-        case .fx1: audio?.setFX1Feedback(value)
-        case .fx2: audio?.setFX2Feedback(value)
-        }
+        audio?.setFeedback(slot, parameters(for: kind).feedback)
     }
 
     private func pushEffectClock(force: Bool) {
-        let fx1Time = slotSeconds(.fx1)
-        let fx2Time = slotSeconds(.fx2)
-        if !force, abs(fx1Time - lastFX1Time) < 0.001, abs(fx2Time - lastFX2Time) < 0.001 {
+        let times = FXSlotID.allCases.map { slotSeconds($0) }
+        if !force, zip(times, lastFXTime).allSatisfy({ abs($0 - $1) < 0.001 }) {
             return
         }
-        lastFX1Time = fx1Time
-        lastFX2Time = fx2Time
-        audio?.setEffectTimes(fx1: fx1Time, fx2: fx2Time)
+        lastFXTime = times
+        audio?.setEffectTimes(times)
     }
 
     private func updateMeters() {
@@ -1018,12 +1061,39 @@ final class MixerModel: ObservableObject {
         audio?.apply(gains)
     }
 
-    private func showSyncNote(_ id: DeckID, _ text: String) {
+    /// Keeps the other deck locked to the master. No grid means original speed.
+    private func ensureFollowerSync() {
+        let follower = tempoMaster.other
+        guard state(follower).hasTrack else {
+            syncLocked = nil
+            phaseLock.reset()
+            return
+        }
+        guard state(follower).beatGrid != nil, state(tempoMaster).beatGrid != nil else {
+            syncLocked = nil
+            phaseLock.reset()
+            clearSyncNote(follower)
+            if state(follower).beatGrid == nil, abs(state(follower).playbackRate - 1) > 0.0001 {
+                update(follower) { $0.playbackRate = 1 }
+                audio?.setPlaybackRate(follower, rate: 1)
+            }
+            return
+        }
+        if engageSync(follower) {
+            syncLocked = follower
+        } else {
+            syncLocked = nil
+            phaseLock.reset()
+        }
+    }
+
+    private func showSyncNote(_ id: DeckID, _ text: String, sticky: Bool = false) {
         let token = UUID()
         syncNoteTokens[id] = token
         var notes = syncNotes
         notes[id] = text
         syncNotes = notes
+        guard !sticky else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
             guard let self, self.syncNoteTokens[id] == token else { return }
             self.clearSyncNote(id)

@@ -46,9 +46,27 @@ final class FXAssignmentTests: XCTestCase {
         XCTAssertEqual(FXMapping.store(.echo), EffectKind.echo.rawValue)
     }
 
-    func testOneEffectCannotOccupyBothSlots() {
+    func testOneEffectCannotOccupyTwoSlots() {
         let doubled = FXMapping.assignment(fx1: "echo", fx2: "echo")
         XCTAssertEqual(doubled, FXAssignment(fx1: .echo, fx2: nil))
+        let later = FXMapping.assignment(fx1: "echo", fx2: "delay", fx3: "echo", fx4: "delay")
+        XCTAssertEqual(later, FXAssignment(fx1: .echo, fx2: .delay))
+    }
+
+    func testExtraSlotsStartEmptyUnlessStored() {
+        XCTAssertNil(FXAssignment.standard.fx3)
+        XCTAssertNil(FXAssignment.standard.fx4)
+        XCTAssertEqual(FXSlotID.allCases.map(\.title), ["FX1", "FX2", "FX3", "FX4"])
+        let stored = FXMapping.assignment(fx1: "echo", fx2: FXMapping.none, fx3: "delay", fx4: "none")
+        XCTAssertEqual(stored, FXAssignment(fx1: .echo, fx2: nil, fx3: .delay, fx4: nil))
+        XCTAssertEqual(stored.slot(of: .delay), .fx3)
+    }
+
+    func testAssigningToALaterSlotClearsTheEarlierOne() {
+        let moved = FXAssignment.standard.assigning(.echo, to: .fx4)
+        XCTAssertEqual(moved, FXAssignment(fx1: nil, fx2: .delay, fx4: .echo))
+        XCTAssertEqual(moved.slot(of: .echo), .fx4)
+        XCTAssertEqual(moved.kind(on: .fx2), .delay)
     }
 
     func testAssigningReplacesTheSlotAndClearsTheOldOne() {

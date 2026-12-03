@@ -64,17 +64,25 @@ struct FXScreen: View {
     }
 
     private func assignmentToggle(_ kind: EffectKind, assigned: FXSlotID?) -> some View {
-        HStack(spacing: 2) {
-            segment("FX1", selected: assigned == .fx1) {
-                model.assign(kind, to: assigned == .fx1 ? nil : .fx1)
+        VStack(spacing: 2) {
+            HStack(spacing: 2) {
+                slotSegment(.fx1, kind: kind, assigned: assigned)
+                slotSegment(.fx2, kind: kind, assigned: assigned)
             }
-            segment("FX2", selected: assigned == .fx2) {
-                model.assign(kind, to: assigned == .fx2 ? nil : .fx2)
+            HStack(spacing: 2) {
+                slotSegment(.fx3, kind: kind, assigned: assigned)
+                slotSegment(.fx4, kind: kind, assigned: assigned)
             }
         }
         .padding(3)
         .background(Theme.recess, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
+    }
+
+    private func slotSegment(_ slot: FXSlotID, kind: EffectKind, assigned: FXSlotID?) -> some View {
+        segment(slot.title, selected: assigned == slot) {
+            model.assign(kind, to: assigned == slot ? nil : slot)
+        }
     }
 
     private func segment(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
