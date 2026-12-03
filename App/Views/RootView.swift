@@ -11,9 +11,10 @@ struct RootView: View {
                 header
                 TabView(selection: $page) {
                     MixerScreen(model: model).tag(0)
-                    DeckScreen(model: model, deckID: .a).tag(1)
-                    DeckScreen(model: model, deckID: .b).tag(2)
-                    FXScreen(model: model).tag(3)
+                    LibraryScreen(model: model).tag(1)
+                    DeckScreen(model: model, deckID: .a).tag(2)
+                    DeckScreen(model: model, deckID: .b).tag(3)
+                    FXScreen(model: model).tag(4)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 pageDots
@@ -46,9 +47,10 @@ struct RootView: View {
                 .accessibilityLabel("t0")
             Spacer(minLength: 8)
             pageButton("Mix", index: 0)
-            pageButton("A", index: 1)
-            pageButton("B", index: 2)
-            pageButton("FX", index: 3)
+            pageButton("Lib", index: 1)
+            pageButton("A", index: 2)
+            pageButton("B", index: 3)
+            pageButton("FX", index: 4)
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
@@ -74,9 +76,10 @@ struct RootView: View {
     private var pageDots: some View {
         HStack(spacing: 6) {
             pageDot("Mix", index: 0)
-            pageDot("A", index: 1)
-            pageDot("B", index: 2)
-            pageDot("FX", index: 3)
+            pageDot("Library", index: 1)
+            pageDot("A", index: 2)
+            pageDot("B", index: 3)
+            pageDot("FX", index: 4)
         }
         .padding(.top, 2)
         .padding(.bottom, 8)

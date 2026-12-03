@@ -19,6 +19,8 @@ struct DeckState {
     var waveform = Waveform.empty
     var beatGrid: BeatGrid?
     var bpmConfidence: Double?
+    /// Camelot and written name, for example "8A / A minor".
+    var musicalKey: String?
     var isAnalyzing = false
     var isPlaying = false
     var playhead = 0
@@ -28,9 +30,11 @@ struct DeckState {
     var lowGain = ChannelEQ.unityGainDB
     var midGain = ChannelEQ.unityGainDB
     var highGain = ChannelEQ.unityGainDB
-    /// Post-fader sends into FX1 and FX2. Off stops new audio; it does not clear the tail.
+    /// Post-fader sends into FX1–FX4. Off stops new audio; it does not clear the tail.
     var fx1Send = false
     var fx2Send = false
+    var fx3Send = false
+    var fx4Send = false
     /// 0 is full low-pass, 0.5 is bypass, 1 is full high-pass. Always in the circuit.
     var filterPosition = ChannelFilter.centerPosition
     var activeLoopBeats: Int?
@@ -61,6 +65,24 @@ struct DeckState {
     var heardBPMText: String {
         guard let effectiveBPM else { return "—" }
         return Self.formatBPM(effectiveBPM)
+    }
+
+    func fxSend(_ slot: FXSlotID) -> Bool {
+        switch slot {
+        case .fx1: return fx1Send
+        case .fx2: return fx2Send
+        case .fx3: return fx3Send
+        case .fx4: return fx4Send
+        }
+    }
+
+    mutating func setFXSend(_ slot: FXSlotID, _ enabled: Bool) {
+        switch slot {
+        case .fx1: fx1Send = enabled
+        case .fx2: fx2Send = enabled
+        case .fx3: fx3Send = enabled
+        case .fx4: fx4Send = enabled
+        }
     }
 
     func gain(_ band: EQBand) -> Double {

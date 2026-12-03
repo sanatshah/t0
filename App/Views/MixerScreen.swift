@@ -46,6 +46,11 @@ struct MixerScreen: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(id.letter) \(deck.hasTrack ? deck.heardBPMText : "no tempo")")
+                .accessibilityHint("Double tap to reset EQ, filter, and sends")
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    model.resetChannel(id)
+                }
 
                 eqKnob(id, band: .high, title: "Hi", diameter: metrics.knob)
                 eqKnob(id, band: .mid, title: "Mid", diameter: metrics.knob)
@@ -61,9 +66,12 @@ struct MixerScreen: View {
                     label: "\(id.name) volume"
                 )
                 .frame(maxHeight: .infinity)
-                HStack(spacing: 4) {
-                    sendButton("FX1", on: deck.fx1Send) { model.setFX1Send(id, !deck.fx1Send) }
-                    sendButton("FX2", on: deck.fx2Send) { model.setFX2Send(id, !deck.fx2Send) }
+                HStack(spacing: 3) {
+                    ForEach(FXSlotID.allCases, id: \.self) { slot in
+                        sendButton(slot.title, on: deck.fxSend(slot)) {
+                            model.setSend(id, slot, !deck.fxSend(slot))
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 6)
@@ -152,13 +160,13 @@ struct MixerScreen: View {
     private func sendButton(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.6)
+                .font(.system(size: 9, weight: .semibold))
+                .tracking(0.2)
                 .textCase(.uppercase)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.6)
                 .frame(maxWidth: .infinity)
-                .frame(height: 24)
+                .frame(height: 22)
                 .foregroundStyle(on ? Color.white : Theme.ink)
                 .background(on ? Theme.accent : Theme.recess, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
@@ -174,9 +182,10 @@ struct MixerScreen: View {
     }
 
     private var wetSliders: some View {
-        VStack(spacing: 4) {
-            wetSlider(.fx1, value: Binding(get: { model.fx1Wet }, set: { model.setFX1Wet($0) }))
-            wetSlider(.fx2, value: Binding(get: { model.fx2Wet }, set: { model.setFX2Wet($0) }))
+        VStack(spacing: 2) {
+            ForEach(FXSlotID.allCases, id: \.self) { slot in
+                wetSlider(slot, value: Binding(get: { model.wet(slot) }, set: { model.setWet(slot, $0) }))
+            }
         }
     }
 

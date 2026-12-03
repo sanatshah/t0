@@ -48,7 +48,6 @@ struct DeckScreen: View {
                 .disabled(deck.isAnalyzing)
 
                 tempoBlock
-                syncRow
                 loopRow
             }
             .padding(.horizontal, 16)
@@ -110,31 +109,18 @@ struct DeckScreen: View {
                     .font(.system(size: 13, weight: .medium).monospacedDigit())
                     .foregroundStyle(Theme.muted)
             }
+            if let key = deck.musicalKey {
+                Text(key)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            if let note = model.syncNote(deckID) {
+                Text(note)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+            }
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private var syncRow: some View {
-        let locked = model.isSyncLocked(deckID)
-        let enabled = model.canSync(deckID) || locked
-        let title = model.syncNote(deckID) ?? "Sync"
-        return Button {
-            model.toggleSync(deckID)
-        } label: {
-            Text(title)
-                .font(.system(size: 15, weight: .semibold))
-                .tracking(1.3)
-                .textCase(.uppercase)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .foregroundStyle(locked ? Color.white : (enabled && !model.isMaster(deckID) ? Theme.ink : Theme.faint))
-                .background(locked ? Theme.accent : Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .shadow(color: locked || !enabled ? .clear : Theme.shadow, radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
-        .disabled(model.isMaster(deckID) || !enabled)
-        .accessibilityLabel(locked ? "Sync on for \(deckID.name)" : "Sync \(deckID.name)")
-        .accessibilityHint("Match tempo and line up beats with the master")
-        .accessibilityAddTraits(locked ? .isSelected : [])
     }
 
     private var loopRow: some View {

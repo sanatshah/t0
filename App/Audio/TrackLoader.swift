@@ -16,11 +16,22 @@ enum TrackLoader {
 
     struct LoadedTrack {
         let title: String
+        let artist: String?
         let fileURL: URL
         let frameCount: Int
         let sampleRate: Double
         let waveform: Waveform
         let detection: BeatAnalysis.Detection?
+        let keyLabel: String?
+        let libraryID: String
+        let sourceBytes: Int
+        let sourceModified: TimeInterval
+    }
+
+    struct Fingerprint {
+        let id: String
+        let byteCount: Int
+        let modified: TimeInterval
     }
 
     /// Copy isn't separate from convert: the picked URL is read while its
@@ -44,7 +55,19 @@ enum TrackLoader {
             throw TrackLoadError.tooLong
         }
 
-        let destination = try tracksDirectory().appendingPathComponent(storageName(for: pickedURL))
+        let fingerprint = try fingerprint(of: pickedURL)
+        let meta = metadata(of: pickedURL)
+        let rawTitle = pickedURL.deletingPathExtension().lastPathComponent
+        let title = meta.title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? (rawTitle.isEmpty ? "Track" : rawTitle)
+        let destination = try LibraryIndex.tracksDirectory().appendingPathComponent("\(fingerprint.id).caf")
+
+        if let cached = LibraryIndex.entry(id: fingerprint.id),
+           cached.sourceBytes == fingerprint.byteCount,
+           FileManager.default.fileExists(atPath: destination.path),
+           let reused = try? storedTrack(at: destination, entry: cached, title: title, artist: meta.artist) {
+            return reused
+        }
+
         var succeeded = false
         defer {
             if !succeeded {
@@ -55,41 +78,106 @@ enum TrackLoader {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: MixerEngine.sampleRate, channels: 2) else {
             throw TrackLoadError.convertFailed
         }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
         let frameCount = try convert(source, to: destination, format: format)
         guard frameCount > 0 else { throw TrackLoadError.empty }
 
         let analyzed = try analyze(url: destination, frameCount: frameCount, sampleRate: format.sampleRate)
+        let key = MusicalKey.detect(samples: analyzed.mono, sampleRate: format.sampleRate)
         succeeded = true
-        let rawTitle = pickedURL.deletingPathExtension().lastPathComponent
         return LoadedTrack(
-            title: rawTitle.isEmpty ? "Track" : rawTitle,
+            title: title,
+            artist: meta.artist,
             fileURL: destination,
             frameCount: frameCount,
             sampleRate: format.sampleRate,
             waveform: analyzed.waveform,
-            detection: analyzed.detection
+            detection: analyzed.detection,
+            keyLabel: key?.label,
+            libraryID: fingerprint.id,
+            sourceBytes: fingerprint.byteCount,
+            sourceModified: fingerprint.modified
         )
     }
 
-    private static func storageName(for url: URL) -> String {
-        let raw = url.deletingPathExtension().lastPathComponent
-        let cleaned = raw.unicodeScalars.map { scalar -> Character in
-            if CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_" || scalar == " " {
-                return Character(scalar)
-            }
-            return "-"
-        }
-        let base = String(cleaned).trimmingCharacters(in: .whitespaces)
-        let trimmed = String(base.prefix(40))
-        let stem = trimmed.isEmpty ? "track" : trimmed
-        return "\(stem)-\(UUID().uuidString.prefix(6)).caf"
+    /// A track already copied into Documents, using analysis saved from an earlier load.
+    static func loadStored(_ entry: LibraryEntry) throws -> LoadedTrack {
+        guard let url = LibraryIndex.fileURL(for: entry) else { throw TrackLoadError.unreadable }
+        return try storedTrack(at: url, entry: entry, title: entry.title, artist: entry.artist)
     }
 
-    private static func tracksDirectory() throws -> URL {
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let directory = documents.appendingPathComponent("Tracks", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
+    static func fingerprint(of url: URL) throws -> Fingerprint {
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let bytes = values.fileSize ?? 0
+        let modified = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let prefix = try handle.read(upToCount: 256 * 1024) ?? Data()
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        func mix(_ byte: UInt8) {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        for byte in prefix { mix(byte) }
+        var size = UInt64(bytes)
+        var stamp = modified.bitPattern
+        for _ in 0..<8 {
+            mix(UInt8(size & 0xff))
+            size >>= 8
+            mix(UInt8(stamp & 0xff))
+            stamp >>= 8
+        }
+        return Fingerprint(id: String(hash, radix: 16), byteCount: bytes, modified: modified)
+    }
+
+    private static func metadata(of url: URL) -> (title: String?, artist: String?) {
+        let asset = AVURLAsset(url: url)
+        let ready = DispatchSemaphore(value: 0)
+        asset.loadValuesAsynchronously(forKeys: ["commonMetadata"]) {
+            ready.signal()
+        }
+        _ = ready.wait(timeout: .now() + 1.5)
+        let items = asset.commonMetadata
+        let title = items.first { $0.commonKey == .commonKeyTitle }?.stringValue
+        let artist = items.first { $0.commonKey == .commonKeyArtist }?.stringValue
+        return (
+            title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
+            artist?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        )
+    }
+
+    private static func storedTrack(at url: URL, entry: LibraryEntry, title: String, artist: String?) throws -> LoadedTrack {
+        let file = try AVAudioFile(forReading: url)
+        let rate = file.processingFormat.sampleRate
+        let frames = Int(file.length)
+        guard rate > 0, frames > 0 else { throw TrackLoadError.empty }
+        let waveform = try waveform(url: url, frameCount: frames)
+        let detection: BeatAnalysis.Detection?
+        if let bpm = entry.bpm, let anchor = entry.firstDownbeatFrame {
+            detection = BeatAnalysis.Detection(bpm: bpm, firstDownbeatFrame: anchor, confidence: entry.confidence ?? 0)
+        } else {
+            detection = nil
+        }
+        return LoadedTrack(
+            title: title,
+            artist: artist,
+            fileURL: url,
+            frameCount: frames,
+            sampleRate: rate,
+            waveform: waveform,
+            detection: detection,
+            keyLabel: entry.keyLabel,
+            libraryID: entry.id,
+            sourceBytes: entry.sourceBytes,
+            sourceModified: entry.sourceModified
+        )
+    }
+
+    private static func waveform(url: URL, frameCount: Int) throws -> Waveform {
+        let analyzed = try analyze(url: url, frameCount: frameCount, sampleRate: MixerEngine.sampleRate, detectBeats: false)
+        return analyzed.waveform
     }
 
     private static func convert(_ source: AVAudioFile, to destinationURL: URL, format: AVAudioFormat) throws -> Int {
@@ -161,7 +249,7 @@ enum TrackLoader {
         return status
     }
 
-    private static func analyze(url: URL, frameCount: Int, sampleRate: Double) throws -> (waveform: Waveform, detection: BeatAnalysis.Detection?) {
+    private static func analyze(url: URL, frameCount: Int, sampleRate: Double, detectBeats: Bool = true) throws -> (waveform: Waveform, detection: BeatAnalysis.Detection?, mono: [Float]) {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         let channels = Int(format.channelCount)
@@ -186,8 +274,8 @@ enum TrackLoader {
                 analysis.append(contentsOf: mono.prefix(room))
             }
         }
-        let detection = BeatAnalysis.detect(samples: analysis, sampleRate: sampleRate)
-        return (accumulator.finish().normalized(), detection)
+        let detection = detectBeats ? BeatAnalysis.detect(samples: analysis, sampleRate: sampleRate) : nil
+        return (accumulator.finish().normalized(), detection, analysis)
     }
 
     private static func monoSamples(from buffer: AVAudioPCMBuffer, channels: Int) -> [Float] {
@@ -214,6 +302,12 @@ enum TrackLoader {
             mono[frame] = sum / Float(channels)
         }
         return mono
+    }
+}
+
+private extension String {
+    var nonEmpty: String? {
+        isEmpty ? nil : self
     }
 }
 
